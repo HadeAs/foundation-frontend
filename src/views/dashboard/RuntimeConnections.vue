@@ -1,288 +1,255 @@
 <script setup lang="ts">
-import {
-  Alert as AAlert,
-  Button as AButton,
-  Empty as AEmpty,
-  Spin as ASpin,
-  Tag as ATag,
-} from 'ant-design-vue'
-import axios from 'axios'
-import dayjs from 'dayjs'
-import { computed, onActivated, onDeactivated, onMounted, onUnmounted, ref } from 'vue'
+import { LoadingOutlined } from '@ant-design/icons-vue'
+import { computed, onDeactivated, ref, watch } from 'vue'
+import { displayAddress, type ManagementLink } from './management-links'
+import { time, type ServiceRow } from './runtime-connections'
+import VerificationModal from './VerificationModal.vue'
 
-import { getRuntimeConnections, type RuntimeConnectionsOverview } from '@/api/dashboard'
-import { getErrorMessage } from '@/api/http'
-import { connectionState } from './runtime-connections'
+const props = defineProps<{
+  rows: ServiceRow[]
+  links: ManagementLink[]
+  loading: boolean
+  connectionError: string
+  directoryError: string
+}>()
 
-const snapshot = ref<RuntimeConnectionsOverview | null>(null)
-const loading = ref(false)
-const error = ref('')
-const now = ref(Date.now())
-let receivedAt = Date.now()
-let active = false
-let generation = 0
-let controller: AbortController | undefined
-let pollTimer: ReturnType<typeof setTimeout> | undefined
-let clockTimer: ReturnType<typeof setInterval> | undefined
-const intervalSeconds = computed(() => {
-  const seconds = snapshot.value?.refreshAfterSeconds
-  return seconds && Number.isFinite(seconds) && seconds > 0 ? seconds : 15
+const manualNames = computed(() => props.rows.filter((row) => row.manual).map((row) => row.name))
+const page = ref(1)
+const pageSize = 9
+const pageCount = computed(() => Math.ceil(props.rows.length / pageSize))
+const visible = computed(() => props.rows.slice((page.value - 1) * pageSize, page.value * pageSize))
+watch(pageCount, (count) => {
+  page.value = Math.max(1, Math.min(page.value, count))
 })
-const groups = computed(() => {
-  const serverNow =
-    Date.parse(snapshot.value?.generatedAt || '') + Math.max(0, now.value - receivedAt)
-  const items = snapshot.value?.items || []
-  const sections = [
-    { key: 'FOUNDATION', label: '基础服务' },
-    { key: 'INTEGRATION', label: '外部集成' },
-  ]
-  if (items.some((item) => !item.group)) sections.push({ key: '', label: '未分组' })
-  return sections.map((group) => ({
-    ...group,
-    items: items
-      .filter((item) => (item.group ?? '') === group.key)
-      .sort((a, b) => (a.id ?? '').localeCompare(b.id ?? ''))
-      .map((item) => ({
-        ...item,
-        display: connectionState(item, serverNow, Boolean(error.value)),
-      })),
-  }))
+const selectedKey = ref<string>()
+const selected = computed(() => props.rows.find((row) => row.key === selectedKey.value))
+watch(selected, (row) => {
+  if (!row) selectedKey.value = undefined
 })
-
-function time(value?: string | null) {
-  return value && dayjs(value).isValid() ? dayjs(value).format('YYYY-MM-DD HH:mm:ss') : '—'
-}
-
-async function refresh() {
-  if (!active || document.hidden || loading.value) return
-  clearTimeout(pollTimer)
-  const requestGeneration = generation
-  controller = new AbortController()
-  loading.value = true
-  let retry = true
-  try {
-    const result = await getRuntimeConnections(controller.signal)
-    if (requestGeneration !== generation) return
-    snapshot.value = result
-    receivedAt = Date.now()
-    now.value = receivedAt
-    error.value = ''
-  } catch (cause) {
-    if (requestGeneration !== generation || axios.isCancel(cause)) return
-    const status = axios.isAxiosError(cause) ? cause.response?.status : undefined
-    error.value = status === 403 ? '访问被拒绝，连接状态未知' : getErrorMessage(cause)
-    retry = status !== 401
-  } finally {
-    if (requestGeneration === generation) {
-      loading.value = false
-      if (active && !document.hidden && retry) {
-        pollTimer = setTimeout(refresh, intervalSeconds.value * 1000)
-      }
-    }
-  }
-}
-
-function pause() {
-  generation++
-  clearTimeout(pollTimer)
-  clearInterval(clockTimer)
-  controller?.abort()
-  loading.value = false
-}
-
-function resume() {
-  if (!active || document.hidden) return
-  pause()
-  now.value = Date.now()
-  clockTimer = setInterval(() => {
-    now.value = Date.now()
-  }, 1000)
-  void refresh()
-}
-
-function activate() {
-  if (active) return
-  active = true
-  resume()
-}
-
-function visibilityChanged() {
-  if (document.hidden) pause()
-  else resume()
-}
-
-onMounted(() => {
-  document.addEventListener('visibilitychange', visibilityChanged)
-  activate()
-})
-onActivated(activate)
 onDeactivated(() => {
-  active = false
-  pause()
-})
-onUnmounted(() => {
-  active = false
-  pause()
-  document.removeEventListener('visibilitychange', visibilityChanged)
+  selectedKey.value = undefined
 })
 </script>
 
 <template>
-  <section class="connections-panel" aria-label="运行连接状态">
-    <header class="connections-head">
-      <h2>运行连接状态</h2>
-      <div>
-        <span v-if="snapshot"
-          >缓存时间 {{ time(snapshot.generatedAt) }} · {{ intervalSeconds }} 秒刷新</span
-        >
-        <a-button size="small" :loading="loading" @click="refresh">刷新</a-button>
-      </div>
+  <article class="connections" aria-label="运行连接">
+    <header>
+      <h2>运行连接</h2>
+      <small v-if="rows.length"
+        >{{ rows.length - manualNames.length }} 项监测 / {{ manualNames.length }} 项人工核查</small
+      >
     </header>
-    <a-alert v-if="error" type="error" show-icon :message="error" role="alert" />
-    <div class="connections-body" :aria-busy="loading">
-      <div v-if="loading && !snapshot" class="connections-loading"><a-spin /> 正在读取连接状态</div>
-      <a-empty
-        v-else-if="!snapshot?.items?.length"
-        :image="AEmpty.PRESENTED_IMAGE_SIMPLE"
-        :description="error ? '连接状态未知，请重试' : '暂无连接状态'"
-      />
-      <template v-else>
-        <section v-for="group in groups" :key="group.key" class="connection-group">
-          <h3>{{ group.label }}</h3>
-          <p v-if="!group.items.length" class="muted">暂无连接项</p>
-          <ul v-else>
-            <li v-for="item in group.items" :key="item.id" class="connection-item">
-              <div class="connection-title">
-                <strong>{{ item.name || item.id || '—' }}</strong>
-                <a-tag :color="item.display.color">{{ item.display.label }}</a-tag>
-              </div>
-              <p v-if="item.display.reason" class="muted">{{ item.display.reason }}</p>
-              <p>{{ item.message || '—' }}</p>
-              <details>
-                <summary>检查详情</summary>
-                <dl>
-                  <dt>连接类型</dt>
-                  <dd>{{ item.kind || '—' }}</dd>
-                  <dt>最近检查</dt>
-                  <dd>{{ time(item.checkedAt) }}</dd>
-                  <dt>最近成功</dt>
-                  <dd>{{ time(item.lastSuccessAt) }}</dd>
-                  <dt>检查耗时</dt>
-                  <dd>{{ item.durationMillis == null ? '—' : `${item.durationMillis} ms` }}</dd>
-                  <dt>连续失败</dt>
-                  <dd>{{ item.consecutiveFailures ?? '—' }}</dd>
-                  <dt>最近通信</dt>
-                  <dd>{{ time(item.lastCommunicationAt) }}</dd>
-                  <dt>通信结果</dt>
-                  <dd>
-                    {{
-                      item.lastCommunicationStatus === 'SUCCESS'
-                        ? '成功'
-                        : item.lastCommunicationStatus === 'FAILURE'
-                          ? '失败'
-                          : '—'
-                    }}
-                  </dd>
-                </dl>
-              </details>
-            </li>
-          </ul>
-        </section>
-      </template>
+    <p v-if="directoryError" role="alert">服务目录读取失败：{{ directoryError }}</p>
+    <p v-if="connectionError" role="alert">连接状态读取失败：{{ connectionError }}</p>
+    <div v-if="!rows.length" class="placeholder">
+      <template v-if="loading"><LoadingOutlined /> 正在读取连接状态</template>
+      <template v-else-if="connectionError">连接状态待核实，请刷新重试</template>
+      <template v-else>暂无连接状态</template>
     </div>
-  </section>
+    <div v-else class="table-wrap">
+      <table>
+        <colgroup>
+          <col />
+          <col class="address" />
+          <col class="state" />
+          <col class="checked" />
+          <col class="duration" />
+          <col class="action" />
+        </colgroup>
+        <thead>
+          <tr>
+            <th>服务名称</th>
+            <th>地址 / 端口</th>
+            <th>状态</th>
+            <th>检测时间</th>
+            <th>耗时</th>
+            <th>操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr
+            v-for="(row, i) in visible"
+            :key="row.key"
+            :class="{ separator: i && visible[i - 1].group !== row.group }"
+          >
+            <th scope="row" :title="row.group + ' · ' + row.name">
+              <strong>{{ row.name }}</strong>
+            </th>
+            <td :title="displayAddress(row.service.address)">
+              {{ displayAddress(row.service.address) }}
+            </td>
+            <td>
+              <span
+                class="status"
+                :class="row.display.color"
+                :title="row.display.reason || row.item?.message"
+                >{{ row.display.label }}</span
+              >
+            </td>
+            <td :title="time(row.item?.checkedAt)">{{ time(row.item?.checkedAt, true) }}</td>
+            <td>{{ row.item?.durationMillis == null ? '—' : row.item.durationMillis + ' ms' }}</td>
+            <td>
+              <button :aria-label="'查看验证 ' + row.name" @click="selectedKey = row.key">
+                查看验证
+              </button>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <footer v-if="rows.length">
+      <span
+        >{{ manualNames.length ? manualNames.join('、') + '需人工核查。' : ''
+        }}{{ links.length ? '运维平台需独立登录。' : '' }}</span
+      >
+      <div v-if="pageCount > 1">
+        <button :disabled="page === 1" @click="page--">上一页</button>
+        {{ page }} / {{ pageCount }}
+        <button :disabled="page === pageCount" @click="page++">下一页</button>
+      </div>
+    </footer>
+    <VerificationModal
+      v-if="selected"
+      :row="selected"
+      :links="links"
+      @close="selectedKey = undefined"
+    />
+  </article>
 </template>
 
 <style scoped>
-.connections-panel {
+article.connections {
   display: flex;
-  min-width: 0;
-  min-height: 0;
   flex-direction: column;
-  padding: 12px;
-  border: 1px solid var(--shell-border);
-  background: var(--shell-panel);
+  container-type: inline-size;
+  padding-block: 0;
 }
-.connections-head,
-.connections-head > div,
-.connection-title {
+header,
+footer {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 6px;
 }
-.connections-head {
-  flex: none;
-  margin-bottom: 8px;
+header {
+  padding-block: clamp(9px, 1.8vh, 20px);
 }
-h2 {
-  margin: 0;
-  color: var(--shell-ink);
-  font-size: 17px;
-}
-.connections-head span,
-.muted,
-dt {
-  color: var(--shell-muted);
+footer {
+  padding-block: 1.4vh;
   font-size: 12px;
+  color: var(--secondary);
 }
-.connections-body {
-  display: flex;
-  min-height: 0;
-  overflow: auto;
-  gap: 16px;
-  flex: 1;
+footer div {
+  white-space: nowrap;
 }
-.connection-group {
-  min-width: 0;
-  flex: 1;
-}
-h3 {
-  margin: 8px 0;
-  font-size: 13px;
-  color: var(--shell-muted);
-}
-ul {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.connection-item {
-  padding: 8px 0;
-  border-top: 1px solid var(--shell-border);
+p {
+  margin: 0 0 6px;
+  color: var(--danger);
   font-size: 13px;
   overflow-wrap: anywhere;
 }
-.connection-title strong {
-  min-width: 0;
-}
-.connection-title :deep(.ant-tag) {
-  margin: 0;
-  flex: none;
-}
-p {
-  margin: 4px 0;
-}
-summary {
-  cursor: pointer;
-  color: var(--brand);
-}
-summary:focus-visible {
-  outline: 2px solid var(--brand);
-  outline-offset: 2px;
-}
-dl {
-  display: grid;
-  grid-template-columns: 80px minmax(0, 1fr);
-  gap: 4px 8px;
-  margin: 8px 0 0;
-}
-dd {
-  margin: 0;
-  font-variant-numeric: tabular-nums;
-}
-.connections-loading {
+.placeholder {
   margin: auto;
-  color: var(--brand);
+  color: var(--secondary);
+}
+.table-wrap {
+  flex: 1;
+  min-height: 0;
+}
+table {
+  width: 100%;
+  height: 100%;
+  table-layout: fixed;
+  font-variant-numeric: tabular-nums;
+  border-collapse: collapse;
+  font-size: 14px;
+  white-space: nowrap;
+}
+.address {
+  width: 28%;
+}
+.state {
+  width: 16%;
+}
+.checked {
+  width: 14%;
+}
+.duration {
+  width: 12%;
+}
+.action {
+  width: 70px;
+}
+td,
+th {
+  padding: 0 3px;
+  text-align: left;
+  border-bottom: 1px solid color-mix(in srgb, var(--shell-border) 60%, transparent);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+thead th {
+  height: 30px;
+  font-size: 12px;
+  color: var(--secondary);
+  background: var(--shell-hover);
+  font-weight: 400;
+}
+tr > :last-child {
+  text-align: right;
+}
+tbody th {
+  font-weight: 600;
+}
+td:nth-child(2) {
+  color: var(--secondary);
+  font:
+    13px ui-monospace,
+    monospace;
+}
+.separator > * {
+  border-top: 1px solid color-mix(in srgb, var(--secondary) 32%, var(--shell-panel));
+}
+tbody tr:hover {
+  background: var(--shell-hover);
+}
+button {
+  border: 0;
+  background: none;
+  color: var(--accent);
+  padding: 4px;
+  cursor: pointer;
+  font-size: 13px;
+}
+button:hover {
+  text-decoration: underline;
+}
+button:disabled {
+  color: var(--secondary);
+  cursor: default;
+  opacity: 0.6;
+}
+button:focus-visible {
+  outline-offset: -2px;
+}
+@container (max-width: 660px) {
+  table {
+    font-size: 13px;
+  }
+  .action {
+    width: 66px;
+  }
+  td:nth-child(2) {
+    font-size: 12px;
+  }
+  .status {
+    padding-inline: 4px;
+  }
+}
+@media (max-height: 730px) {
+  header,
+  footer {
+    padding-block: 7px;
+  }
 }
 </style>

@@ -1,0 +1,85 @@
+<!doctype html>
+<!-- 离线评审：同一工作台通过 ?variant=A/B/C 比较总览、调度和业务分区，不注入正式路由。 -->
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>南瑞物流 · 工作台评审原型</title>
+    <link rel="icon" href="../../../src/assets/logistics-logo.png" />
+    <link rel="stylesheet" href="../basic-data/style.css" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <div class="review-bar">
+      <strong>工作台 · 高保真评审稿 <span>/ 离线演示数据</span></strong>
+      <div class="review-tools">
+        <label for="scene">查看场景</label>
+        <select id="scene">
+          <option value="issue">连接与运输异常</option>
+          <option value="normal">全部正常</option>
+          <option value="mixed">告警、停用与未配置</option>
+          <option value="stale">连接状态过期</option>
+          <option value="offline">连接查询失败</option>
+          <option value="empty">暂无业务记录</option>
+          <option value="loading">加载中</option>
+          <option value="error">业务加载失败</option>
+        </select>
+        <a href="interaction-spec.md" target="_blank" rel="noopener">交互说明 ↗</a>
+      </div>
+    </div>
+    <div class="app-shell">
+      <aside id="sidebar">
+        <div class="brand">
+          <img src="../../../src/assets/logistics-logo.png" alt="" /><strong>物流管理系统</strong>
+        </div>
+        <nav aria-label="主菜单">
+          <div class="nav-item active" aria-current="page"><i data-icon="home"></i>工作台</div>
+          <a class="nav-label" href="../basic-data/index.html"><i data-icon="grid"></i>基础资料</a>
+          <details open>
+            <summary class="nav-group">
+              <i data-icon="box"></i>业务管理<i class="chevron" data-icon="down"></i>
+            </summary>
+            <div id="businessMenu"></div>
+            <a class="nav-item" href="../runtime-business/index.html"
+              ><i data-icon="location"></i>运行对象查询</a
+            >
+          </details>
+        </nav>
+      </aside>
+      <div class="workspace">
+        <header class="app-header">
+          <div class="breadcrumb">
+            <button
+              id="collapse"
+              class="icon-button"
+              aria-label="切换侧栏"
+              aria-expanded="true"
+              aria-controls="sidebar"
+            >
+              <i data-icon="menu"></i>
+            </button>
+            <b>工作台</b>
+          </div>
+          <div class="account">
+            <time datetime="2026-12-25">2026 年 12 月 25 日　星期五</time>
+            <span class="avatar" data-icon="user"></span>物流调度员
+          </div>
+        </header>
+        <div class="tab-strip">
+          <span class="page-tab active"
+            ><i data-icon="home"></i>工作台<i class="pin" data-icon="pin"></i
+          ></span>
+        </div>
+        <main id="dashboard" aria-label="物流业务工作台"></main>
+      </div>
+    </div>
+    <div class="switcher" role="group" aria-label="评审布局切换">
+      <button data-step="-1" aria-label="上一方案" title="上一方案（←）">←</button>
+      <strong id="variant" aria-live="polite"></strong>
+      <button data-step="1" aria-label="下一方案" title="下一方案（→）">→</button>
+    </div>
+    <dialog id="viewer" aria-labelledby="dialogTitle"></dialog>
+    <script src="data.js"></script>
+    <script src="prototype.js"></script>
+  </body>
+</html>

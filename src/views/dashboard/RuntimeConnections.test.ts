@@ -1,16 +1,27 @@
 import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia } from 'pinia'
 import { defineComponent, ref } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
+  getDashboardOverview,
+  refreshDashboardOverview,
+  getWorkbenchServices,
   getRuntimeConnections,
   type RuntimeConnection,
   type RuntimeConnectionsOverview,
 } from '@/api/dashboard'
-import RuntimeConnections from './RuntimeConnections.vue'
+import { useAuthStore } from '@/stores/auth'
+import Workbench from './index.vue'
 import { connectionState, connectionStates } from './runtime-connections'
+import { displayAddress, managementLinks } from './management-links'
 
-vi.mock('@/api/dashboard', () => ({ getRuntimeConnections: vi.fn() }))
+vi.mock('@/api/dashboard', () => ({
+  getRuntimeConnections: vi.fn(),
+  getDashboardOverview: vi.fn(),
+  getWorkbenchServices: vi.fn(),
+  refreshDashboardOverview: vi.fn(),
+}))
 const request = vi.mocked(getRuntimeConnections)
 const timestamp = '2026-11-16T08:00:00Z'
 function item(overrides: Partial<RuntimeConnection> = {}): RuntimeConnection {
@@ -33,23 +44,254 @@ function snapshot(items = [item()]): RuntimeConnectionsOverview {
   return { generatedAt: timestamp, refreshAfterSeconds: 15, items }
 }
 const stubs = {
-  ATag: { template: '<span class="status"><slot /></span>' },
   AButton: { template: '<button><slot /></button>' },
-  AAlert: { props: ['message'], template: '<div role="alert">{{ message }}</div>' },
-  ASpin: true,
+  AModal: {
+    props: ['title', 'afterClose'],
+    template: `<div class="dialog">{{ title }}<slot /><button class="close" @click="afterClose()">关闭</button></div>`,
+  },
+}
+function render() {
+  return mount(Workbench, { global: { plugins: [createPinia()], stubs } })
 }
 
 describe('运行连接状态', () => {
   beforeEach(() => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date(timestamp))
+    vi.resetAllMocks()
     vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
-    request.mockReset()
+    vi.mocked(getWorkbenchServices).mockResolvedValue({ services: [] })
+    vi.mocked(getDashboardOverview).mockResolvedValue({
+      snapshotTime: timestamp,
+      snapshotStale: false,
+      alerts: [],
+    })
+    vi.mocked(refreshDashboardOverview).mockResolvedValue({
+      snapshotTime: timestamp,
+      snapshotStale: false,
+      alerts: [],
+    })
     request.mockResolvedValue(snapshot())
   })
   afterEach(() => {
     vi.restoreAllMocks()
     vi.useRealTimers()
+  })
+
+  it('九行按标识合并，同地址分别统计，按异常等级排序，人工核查不计入', async () => {
+    const ids = [
+      'foundation.mysql',
+      'foundation.minio',
+      'nari.mqtt',
+      'nari.mes.database',
+      'nari.wms.database',
+      'nari.sap.warehouse',
+      'nari.vpn',
+    ]
+    const services = ids.map((connectionId, i) => ({
+      connectionId,
+      key: String(i),
+      name: '目录' + i,
+      address: 'service.example:123',
+    }))
+    vi.mocked(getWorkbenchServices).mockResolvedValueOnce({
+      services: [
+        ...services.reverse(),
+        { key: 'standard', name: '斯坦德调度' },
+        { key: 'ass', name: '老 ASS' },
+      ],
+    })
+    request.mockResolvedValueOnce(
+      snapshot([
+        item({ id: ids[0] }),
+        item({ id: ids[1], status: 'UNCONFIGURED' }),
+        item({ id: ids[2], status: 'DISABLED' }),
+        item({ id: ids[3], status: 'WARN' }),
+        item({ id: ids[4], status: 'DOWN' }),
+        item({ id: ids[5], checkedAt: undefined }),
+      ]),
+    )
+    const wrapper = render()
+    await flushPromises()
+    const rows = wrapper.findAll('tbody tr')
+    expect(rows).toHaveLength(9)
+    expect(wrapper.text()).toContain('7 项监测 / 2 项人工核查')
+    expect(rows[0].text()).toContain('目录4')
+    expect(rows[1].text()).toContain('目录3')
+    expect(rows.map((r) => r.get('.status').text())).toEqual([
+      '异常',
+      '预警',
+      '待核实',
+      '待核实',
+      '正常',
+      '已停用',
+      '未配置',
+      '待核查',
+      '待核查',
+    ])
+    expect(wrapper.get('.overview .status').text()).toBe('1 项异常 · 1 项预警 · 2 项待核实')
+    expect(wrapper.findAll('tbody a')).toHaveLength(0)
+    wrapper.unmount()
+  })
+
+  it('验证弹窗响应 Esc，返回原表格后可重新打开', async () => {
+    vi.useRealTimers()
+    const wrapper = mount(Workbench, {
+      attachTo: document.body,
+      global: { plugins: [createPinia()], stubs: { transition: false } },
+    })
+    try {
+      await flushPromises()
+      const button = wrapper.get('tbody button')
+      await button.trigger('click')
+      await vi.waitFor(() => expect(document.querySelector('.ant-modal-wrap .verify')).toBeTruthy())
+      const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })
+      Object.defineProperty(escape, 'keyCode', { value: 27 })
+      document.querySelector('.ant-modal-wrap')!.dispatchEvent(escape)
+      await vi.waitFor(() => expect(document.querySelector('.verify')).toBeNull())
+      await button.trigger('click')
+      await vi.waitFor(() =>
+        expect(document.querySelector('.verify')?.textContent).toContain('如何验证'),
+      )
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('按可见 PC 菜单校验双方管理首页，断网不清除已授权入口', async () => {
+    const links = {
+      portainer: 'https://ops.example:9443/',
+      edgeService: 'http://edge.example:18280/',
+    }
+    vi.mocked(getWorkbenchServices).mockResolvedValueOnce({
+      links,
+      services: [
+        {
+          key: 'mqtt',
+          connectionId: 'nari.mqtt',
+          name: '物流 MQTT',
+          protocol: 'HTTP',
+          purpose: '扫码',
+          verification: '查看客户端列表',
+          linkKey: 'edgeService',
+        },
+      ],
+    })
+    request.mockResolvedValue(
+      snapshot([item({ id: 'nari.mqtt', lastCommunicationStatus: 'FAILURE' })]),
+    )
+    const wrapper = render()
+    await flushPromises()
+    expect(wrapper.find('a').exists()).toBe(false)
+    const menu = { menuId: 1, menuType: 'MENU', status: 1, externalUrl: 'https://ops.example:9443' }
+    const auth = useAuthStore()
+    auth.user = {
+      menus: [menu, { ...menu, menuId: 2, externalUrl: links.edgeService, visible: false }],
+    }
+    await flushPromises()
+    expect(wrapper.findAll('a')).toHaveLength(1)
+    expect(wrapper.get('a').attributes()).toMatchObject({
+      target: '_blank',
+      rel: 'noopener noreferrer',
+      href: links.portainer,
+    })
+    await wrapper.get('tbody button').trigger('click')
+    expect(wrapper.find('.dialog a').exists()).toBe(false)
+    auth.user = { menus: [menu, { ...menu, menuId: 2, externalUrl: links.edgeService }] }
+    await flushPromises()
+    expect(wrapper.get('.dialog').text()).toContain('查看客户端列表')
+    expect(wrapper.get('.dialog').text()).toContain('通信结果失败')
+    expect(wrapper.get('.dialog a').attributes()).toMatchObject({
+      target: '_blank',
+      rel: 'noopener noreferrer',
+      href: links.edgeService,
+    })
+    await wrapper.get('.close').trigger('click')
+    expect(wrapper.find('.dialog').exists()).toBe(false)
+    await wrapper.get('tbody button').trigger('click')
+    expect(wrapper.get('.dialog').text()).toContain('客户端在线不代表扫码成功')
+    await wrapper.get('.close').trigger('click')
+    vi.mocked(getWorkbenchServices).mockRejectedValueOnce(new Error())
+    request.mockRejectedValueOnce(new Error())
+    await wrapper.get('.overview button').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('服务目录读取失败')
+    expect(wrapper.text()).toContain('数据已过期')
+    expect(wrapper.findAll('a')).toHaveLength(2)
+    expect(wrapper.get('tbody .status').text()).toBe('待核实')
+    wrapper.unmount()
+  })
+
+  it('拒绝非管理首页、携带凭证的链接和其他终端的菜单', () => {
+    const base = { menuType: 'MENU', status: 1 }
+    for (const url of [
+      'javascript:alert(1)',
+      '//fake',
+      'http://user:pw@ops.example',
+      'https://ops.example/?token=foo',
+      'http://ops.example/path',
+      'https://ops.example#fragment',
+    ]) {
+      expect(managementLinks({ edgeService: url }, [{ ...base, externalUrl: url }])).toEqual([])
+    }
+    const externalUrl = 'https://ops.example'
+    expect(
+      managementLinks({ portainer: externalUrl }, [
+        { ...base, externalUrl, terminalType: 'PDA' },
+        { ...base, externalUrl, status: 0 },
+        { ...base, externalUrl: externalUrl + '.evil' },
+      ]),
+    ).toEqual([])
+    expect(displayAddress('jdbc:mysql://db:1234/path')).toBe('未配置')
+    expect(displayAddress('name:pw@host')).toBe('未配置')
+    expect(displayAddress('host:1234')).toBe('host:1234')
+  })
+
+  it('首次无快照显示横线，连接独立更新，有效空快照才显示零', async () => {
+    vi.mocked(getDashboardOverview)
+      .mockRejectedValueOnce(new Error())
+      .mockResolvedValueOnce({ snapshotStale: true, alerts: [] })
+    const wrapper = render()
+    await flushPromises()
+    expect(wrapper.get('.count').text()).toBe('—')
+    expect(wrapper.get('.overview .status').text()).toBe('1 项连接正常')
+    await vi.advanceTimersByTimeAsync(15000)
+    expect(wrapper.get('.count').text()).toBe('—')
+    await vi.advanceTimersByTimeAsync(15000)
+    expect(wrapper.get('.count').text()).toBe('0')
+    expect(wrapper.text()).toContain('暂无需要关注的运行信息')
+    wrapper.unmount()
+  })
+
+  it('三路独立加载，轮询不刷目录，手动不重复提交，快照过期或失败保留历史提醒和时间', async () => {
+    const alerts = ['昨天登录失败', '昨日任务失败', '昨天登录失败', '<img src=x>']
+    vi.mocked(getDashboardOverview)
+      .mockResolvedValueOnce({ snapshotTime: timestamp, alerts })
+      .mockResolvedValueOnce({ snapshotTime: timestamp, snapshotStale: true, alerts: [] })
+    vi.mocked(refreshDashboardOverview).mockRejectedValueOnce(new Error())
+    const wrapper = render()
+    await flushPromises()
+    expect(wrapper.get('.count').text()).toBe('3')
+    expect(wrapper.findAll('.note').map((el) => el.text())).toEqual(alerts.slice(0, 2))
+    await wrapper.get('.pages button:last-child').trigger('click')
+    expect(wrapper.find('.note img').exists()).toBe(false)
+    expect(wrapper.get('.note').text()).toBe('<img src=x>')
+    await vi.advanceTimersByTimeAsync(15000)
+    expect(getWorkbenchServices).toHaveBeenCalledTimes(1)
+    expect(getDashboardOverview).toHaveBeenCalledTimes(2)
+    expect(refreshDashboardOverview).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('快照已过期')
+    expect(wrapper.get('.count').text()).toBe('3')
+    const button = wrapper.get('.overview button')
+    await Promise.all([button.trigger('click'), button.trigger('click')])
+    await flushPromises()
+    expect(getWorkbenchServices).toHaveBeenCalledTimes(2)
+    expect(refreshDashboardOverview).toHaveBeenCalledTimes(1)
+    expect(getDashboardOverview).toHaveBeenCalledTimes(2)
+    expect(wrapper.get('.snapshot').text()).toContain('2026-11-16 16:00:00')
+    expect(wrapper.get('.count').text()).toBe('3')
+    expect(wrapper.get('.overview .status').text()).toBe('1 项连接正常')
+    wrapper.unmount()
   })
 
   for (const status of Object.keys(connectionStates) as (keyof typeof connectionStates)[]) {
@@ -61,27 +303,27 @@ describe('运行连接状态', () => {
   }
 
   it('过期、缺失检查时间和查询失败不能继续显示正常', () => {
-    expect(connectionState(item(), Date.parse(timestamp) + 30000, false).label).toBe('未知')
+    expect(connectionState(item(), Date.parse(timestamp) + 30000, false).label).toBe('待核实')
     expect(
       connectionState(item({ checkedAt: undefined }), Date.parse(timestamp), false).label,
-    ).toBe('未知')
-    expect(connectionState(item(), Date.parse(timestamp), true).label).toBe('未知')
+    ).toBe('待核实')
+    expect(connectionState(item(), Date.parse(timestamp), true).label).toBe('待核实')
     expect(
       connectionState(
         item({ status: 'DISABLED', checkedAt: undefined }),
         Date.parse(timestamp),
         false,
       ).label,
-    ).toBe('停用')
+    ).toBe('已停用')
   })
 
   it('缺少快照时间、有效期或状态均不推断为正常', () => {
-    expect(connectionState(item(), NaN, false).label).toBe('未知')
+    expect(connectionState(item(), NaN, false).label).toBe('待核实')
     expect(
       connectionState(item({ staleAfterSeconds: undefined }), Date.parse(timestamp), false).label,
-    ).toBe('未知')
+    ).toBe('待核实')
     expect(connectionState(item({ status: undefined }), Date.parse(timestamp), false).label).toBe(
-      '未知',
+      '待核实',
     )
   })
 
@@ -93,31 +335,35 @@ describe('运行连接状态', () => {
         { name: '待识别连接' },
       ]),
     )
-    const wrapper = mount(RuntimeConnections, { global: { stubs } })
+    const wrapper = render()
     await flushPromises()
+    await wrapper.get('[aria-label="查看验证 SAP"]').trigger('click')
     expect(wrapper.text()).toContain('TCP 可达')
+    await wrapper.get('.close').trigger('click')
     expect(wrapper.text()).toContain('外部连接')
+    await wrapper.get('[aria-label="查看验证 待识别连接"]').trigger('click')
     expect(wrapper.text()).toContain('未分组')
     expect(wrapper.text()).toContain('待识别连接')
-    expect(wrapper.text()).toContain('未知')
+    expect(wrapper.text()).toContain('待核实')
     wrapper.unmount()
   })
 
   it('按服务端间隔刷新，失败保留旧数据并标记未知，恢复后清除错误', async () => {
-    const wrapper = mount(RuntimeConnections, { global: { stubs } })
+    const wrapper = render()
     await flushPromises()
     expect(wrapper.text()).toContain('数据库')
-    expect(wrapper.find('.status').text()).toBe('正常')
+    expect(wrapper.find('tbody .status').text()).toBe('正常')
     request.mockRejectedValueOnce({ isAxiosError: true, response: { status: 403 } })
     await vi.advanceTimersByTimeAsync(15000)
     await flushPromises()
     expect(wrapper.text()).toContain('访问被拒绝')
     expect(wrapper.text()).toContain('数据库')
-    expect(wrapper.find('.status').text()).toBe('未知')
+    expect(wrapper.find('tbody .status').text()).toBe('待核实')
     request.mockResolvedValueOnce({ ...snapshot(), refreshAfterSeconds: 5 })
     await wrapper.get('button').trigger('click')
     await flushPromises()
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(refreshDashboardOverview).toHaveBeenCalledTimes(1)
     await vi.advanceTimersByTimeAsync(5000)
     expect(request).toHaveBeenCalledTimes(4)
     wrapper.unmount()
@@ -127,9 +373,9 @@ describe('运行连接状态', () => {
 
   it('首次失败显示未知而不是空数据，空响应单独展示空态', async () => {
     request.mockRejectedValueOnce(new Error('offline'))
-    const wrapper = mount(RuntimeConnections, { global: { stubs } })
+    const wrapper = render()
     await flushPromises()
-    expect(wrapper.text()).toContain('连接状态未知，请重试')
+    expect(wrapper.text()).toContain('连接状态待核实，请刷新重试')
     request.mockResolvedValueOnce(snapshot([]))
     await wrapper.get('button').trigger('click')
     await flushPromises()
@@ -137,7 +383,7 @@ describe('运行连接状态', () => {
     wrapper.unmount()
   })
 
-  it('基础服务在前，每组按 id 排序，详情保留零值和空时间', async () => {
+  it('同状态下基础服务在前，保留组内返回顺序，详情保留零值和空时间', async () => {
     request.mockResolvedValueOnce(
       snapshot([
         item({ id: 'z', group: 'INTEGRATION', name: 'MES' }),
@@ -145,15 +391,17 @@ describe('运行连接状态', () => {
         item({ id: 'a', name: '数据库' }),
       ]),
     )
-    const wrapper = mount(RuntimeConnections, { global: { stubs } })
+    const wrapper = render()
     await flushPromises()
-    expect(wrapper.findAll('.connection-title strong').map((el) => el.text())).toEqual([
-      '数据库',
+    expect(wrapper.findAll('tbody strong').map((el) => el.text())).toEqual([
       '缓存',
+      '数据库',
       'MES',
     ])
-    expect(wrapper.find('details').text()).toContain('0 ms')
-    expect(wrapper.find('details').text()).toContain('—')
+    await wrapper.get('tbody button').trigger('click')
+    expect(wrapper.get('.dialog').text()).toContain('0 ms')
+    expect(wrapper.get('.dialog').text()).toContain('未配置')
+    expect(wrapper.get('.dialog').text()).not.toContain('通信结果')
     wrapper.unmount()
   })
 
@@ -165,7 +413,7 @@ describe('运行连接状态', () => {
           resolveOld = resolve
         }),
     )
-    const wrapper = mount(RuntimeConnections, { global: { stubs } })
+    const wrapper = render()
     const signal = request.mock.calls[0]![0]!
     vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
     document.dispatchEvent(new Event('visibilitychange'))
@@ -185,11 +433,11 @@ describe('运行连接状态', () => {
   it('工作台被 KeepAlive 缓存时停止轮询，重新进入立即刷新', async () => {
     const visible = ref(true)
     const Host = defineComponent({
-      components: { RuntimeConnections },
+      components: { Workbench },
       setup: () => ({ visible }),
-      template: '<KeepAlive><RuntimeConnections v-if="visible" /></KeepAlive>',
+      template: '<KeepAlive><Workbench v-if="visible" /></KeepAlive>',
     })
-    const wrapper = mount(Host, { global: { stubs } })
+    const wrapper = mount(Host, { global: { plugins: [createPinia()], stubs } })
     await flushPromises()
     expect(request).toHaveBeenCalledTimes(1)
     visible.value = false
@@ -210,7 +458,7 @@ describe('运行连接状态', () => {
           reject = fail
         }),
     )
-    const wrapper = mount(RuntimeConnections, { global: { stubs } })
+    const wrapper = render()
     await wrapper.get('button').trigger('click')
     expect(request).toHaveBeenCalledTimes(1)
     reject({ isAxiosError: true, response: { status: 401 } })
