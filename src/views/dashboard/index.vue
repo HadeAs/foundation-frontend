@@ -1,20 +1,23 @@
 <script setup lang="ts">
 import { ApiOutlined, CloudServerOutlined, ReloadOutlined } from '@ant-design/icons-vue'
 import { Button as AButton } from 'ant-design-vue'
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 
 import { useAuthStore } from '@/stores/auth'
 import RuntimeConnections from './RuntimeConnections.vue'
 import SystemAlerts from './SystemAlerts.vue'
-import { managementLinks, unconfiguredSites } from './management-links'
+import { managementLinks, type ManagementLink } from './management-links'
 import { buildRows, connectionSummary, time } from './runtime-connections'
 import { useWorkbench } from './useWorkbench'
 
 defineOptions({ name: 'DashboardView' })
 
 const auth = useAuthStore()
+const showFoundation = ref(false)
 const {
   directory,
+  settings,
+  settingsError,
   connections,
   overview,
   serverNow,
@@ -28,10 +31,11 @@ const {
   refresh,
 } = useWorkbench()
 
-const links = computed(() => managementLinks(directory.value?.links, auth.user?.menus ?? []))
-const missingSites = computed(() => unconfiguredSites(directory.value?.links))
+const sites = computed(() => managementLinks(directory.value?.links, auth.user))
+const links = computed(() => sites.value.filter((site): site is ManagementLink => !!site.href))
+const missingSites = computed(() => sites.value.filter((site) => !site.href))
 const unavailableReason = computed(() => {
-  if (directory.value) return '管理地址未配置'
+  if (directory.value) return '地址未配置或不可用'
   return directoryError.value ? '服务目录暂不可用' : '正在读取服务目录'
 })
 const rows = computed(() =>
@@ -40,6 +44,8 @@ const rows = computed(() =>
     connections.value?.items ?? [],
     serverNow.value,
     Boolean(connectionError.value),
+    settings.value,
+    showFoundation.value,
   ),
 )
 const summary = computed(() => {
@@ -68,7 +74,9 @@ const summary = computed(() => {
       </header>
       <div class="layout">
         <RuntimeConnections
+          v-model:show-foundation="showFoundation"
           class="card"
+          :settings-error="!!settingsError"
           :rows="rows"
           :links="links"
           :loading="!connections && !connectionError"
@@ -80,7 +88,7 @@ const summary = computed(() => {
           <section class="card shortcuts" aria-label="运维快捷入口">
             <h2>运维快捷入口</h2>
             <p v-if="directoryDenied">当前账号无权读取服务目录</p>
-            <p v-else-if="!links.length && !missingSites.length">当前账号没有匹配的运维菜单</p>
+            <p v-else-if="!sites.length">当前账号没有运维入口权限</p>
             <template v-else>
               <a
                 v-for="link in links"

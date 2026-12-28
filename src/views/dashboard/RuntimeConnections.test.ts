@@ -11,6 +11,8 @@ import {
   type RuntimeConnection,
   type RuntimeConnectionsOverview,
 } from '@/api/dashboard'
+import { getOverviewSettings } from '@/api/workbench-config'
+import { refreshWorkbenchDirectory } from '@/composables/workbench-directory'
 import { useAuthStore } from '@/stores/auth'
 import { menuFixture, sessionFixture } from '@/test/session-fixtures'
 import Workbench from './index.vue'
@@ -23,13 +25,14 @@ vi.mock('@/api/dashboard', () => ({
   getWorkbenchServices: vi.fn(),
   refreshDashboardOverview: vi.fn(),
 }))
+vi.mock('@/api/workbench-config', () => ({ getOverviewSettings: vi.fn() }))
 const request = vi.mocked(getRuntimeConnections)
 const timestamp = '2026-11-16T08:00:00Z'
 function item(overrides: Partial<RuntimeConnection> = {}): RuntimeConnection {
   return {
     id: 'db',
     name: '数据库',
-    group: 'FOUNDATION',
+    group: 'INTEGRATION',
     kind: 'DATABASE',
     status: 'UP',
     message: '连接正常',
@@ -57,6 +60,27 @@ function render() {
   return mount(Workbench, { global: { plugins: [createPinia()], stubs } })
 }
 
+const portainerGrant = 'nari:workbench:portainer'
+const edgeGrant = 'nari:workbench:edgeService'
+function admin(permissions = [portainerGrant, edgeGrant]) {
+  return {
+    ...sessionFixture([]),
+    roles: [
+      {
+        roleId: 1,
+        roleName: '管理员',
+        roleCode: 'admin',
+        status: 1,
+        remark: null,
+        version: 0,
+        createdTime: null,
+        updatedTime: null,
+      },
+    ],
+    permissions,
+  }
+}
+
 describe('运行连接状态', () => {
   beforeEach(() => {
     vi.useFakeTimers()
@@ -64,6 +88,7 @@ describe('运行连接状态', () => {
     vi.resetAllMocks()
     vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
     vi.mocked(getWorkbenchServices).mockResolvedValue({ services: [] })
+    vi.mocked(getOverviewSettings).mockResolvedValue(new Map())
     vi.mocked(getDashboardOverview).mockResolvedValue({
       snapshotTime: timestamp,
       snapshotStale: false,
@@ -106,8 +131,8 @@ describe('运行连接状态', () => {
     })
     request.mockResolvedValueOnce(
       snapshot([
-        item({ id: ids[0] }),
-        item({ id: ids[1], status: 'UNCONFIGURED' }),
+        item({ id: ids[0], group: 'FOUNDATION' }),
+        item({ id: ids[1], group: 'FOUNDATION', status: 'UNCONFIGURED' }),
         item({ id: ids[2], status: 'DISABLED' }),
         item({ id: ids[3], status: 'WARN' }),
         item({ id: ids[4], status: 'DOWN' }),
@@ -116,6 +141,8 @@ describe('运行连接状态', () => {
     )
     const wrapper = render()
     await flushPromises()
+    expect(wrapper.findAll('tbody tr')).toHaveLength(7)
+    await wrapper.get('[aria-label="显示基础服务"]').trigger('click')
     const rows = wrapper.findAll('tbody tr')
     expect(rows).toHaveLength(9)
     expect(wrapper.text()).toContain('7 项监测 / 2 项人工核查')
@@ -134,6 +161,122 @@ describe('运行连接状态', () => {
     ])
     expect(wrapper.get('.overview .status').text()).toBe('1 项异常 · 1 项预警 · 2 项待核实')
     expect(wrapper.findAll('tbody a')).toHaveLength(0)
+    wrapper.unmount()
+  })
+
+  it('基础服务遵守显式显隐，汇总跨页，过滤后回到有效页', async () => {
+    request.mockResolvedValue(
+      snapshot([
+        item({ id: 'foundation.mysql', name: 'MySQL', group: 'FOUNDATION' }),
+        item({ id: 'foundation.minio', name: 'MinIO', group: 'FOUNDATION' }),
+        item({ id: 'custom', name: '自定义基础服务', group: 'FOUNDATION' }),
+        ...Array.from({ length: 7 }, (_, i) => item({ id: 'service' + i, name: '中间服务' + i })),
+        item({ id: 'abnormal', name: '末页服务', status: 'DOWN' }),
+      ]),
+    )
+    vi.mocked(getOverviewSettings).mockResolvedValue(
+      new Map([
+        ['foundation.mysql', { visible: true, sort: 0 }],
+        ['foundation.minio', { visible: false }],
+        ['abnormal', { sort: 9999 }],
+        ['custom', { sort: 1 }],
+        ...Array.from({ length: 7 }, (_, i) => ['service' + i, { sort: 2 }] as const),
+      ]),
+    )
+    const wrapper = render()
+    await flushPromises()
+    expect(wrapper.get('tbody strong').text()).toBe('MySQL')
+    expect(wrapper.text()).not.toContain('MinIO')
+    const toggle = wrapper.get('[aria-label="显示基础服务"]')
+    await toggle.trigger('click')
+    expect(wrapper.text()).not.toContain('MinIO')
+    expect(wrapper.text()).toContain('自定义基础服务')
+    expect(wrapper.text()).not.toContain('末页服务')
+    expect(wrapper.get('.overview .status').text()).toBe('1 项连接异常')
+    await wrapper.get('.connections footer button:last-child').trigger('click')
+    expect(wrapper.text()).toContain('末页服务')
+    await toggle.trigger('click')
+    expect(wrapper.findAll('tbody tr')).toHaveLength(9)
+    expect(wrapper.get('tbody strong').text()).toBe('MySQL')
+    expect(wrapper.find('.connections footer button').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('运输挂起仅在有效快照下显示业务提醒，排除汇总仍可查看项目核查', async () => {
+    const transport = item({
+      id: 'nari.riot.transport',
+      name: '运输任务',
+      status: 'UNKNOWN',
+      message: '运输挂起 2 单',
+    })
+    const callbacks = item({ id: 'nari.riot.callbacks', status: 'DOWN', message: '回调积压' })
+    const settings = vi.mocked(getOverviewSettings)
+    settings.mockResolvedValueOnce(new Map()).mockResolvedValue(
+      new Map([
+        [transport.id, { visible: true, name: '运输检查', sort: 0, summary: false }],
+        [callbacks.id, { summary: false }],
+      ]),
+    )
+    request.mockResolvedValue(snapshot([callbacks, transport]))
+    const wrapper = render()
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('运输任务')
+    expect(wrapper.get('tbody strong').text()).toBe('斯坦德回调核查')
+    expect(wrapper.get('tbody .status').text()).toBe('异常')
+    await wrapper.get('.overview button').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('tbody strong').text()).toBe('运输检查')
+    expect(wrapper.get('tbody .status').text()).toBe('业务提醒')
+    expect(wrapper.get('tbody .status').classes()).toContain('warning')
+    expect(wrapper.findAll('tbody tr').every((tr) => tr.text().includes('项目核查'))).toBe(true)
+    expect(wrapper.get('.overview .status').text()).toBe('暂无有效监测')
+    await wrapper.get('tbody button').trigger('click')
+    expect(wrapper.get('.dialog').text()).toContain('项目核查')
+    expect(wrapper.get('.dialog').text()).toContain('运输挂起 2 单')
+    await wrapper.get('.close').trigger('click')
+    settings.mockResolvedValueOnce(new Map([[transport.id, { visible: true }]]))
+    await wrapper.get('.overview button').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.overview .status').text()).toBe('1 项异常 · 1 项业务提醒')
+    const now = Date.parse(timestamp)
+    expect(connectionState(transport, now + 30000, false).label).toBe('待核实')
+    expect(connectionState(transport, now, true).label).toBe('待核实')
+    expect(connectionState({ ...transport, message: '尚未检测' }, now, false).label).toBe('待核实')
+    expect(connectionState({ ...transport, id: callbacks.id }, now, false).label).toBe('待核实')
+    wrapper.unmount()
+  })
+
+  it('全隐藏不误报正常，配置失败回退默认且保留目录、动态监测和人工项', async () => {
+    const links = { portainer: 'https://ops.example/' }
+    vi.mocked(getWorkbenchServices).mockResolvedValueOnce({ services: [], links })
+    vi.mocked(getOverviewSettings)
+      .mockResolvedValueOnce(new Map([['db', { visible: false }]]))
+      .mockRejectedValueOnce(new Error('offline'))
+    const wrapper = render()
+    useAuthStore().user = admin([portainerGrant])
+    await flushPromises()
+    expect(wrapper.get('.overview .status').text()).toBe('暂无有效监测')
+    expect(wrapper.find('tbody').exists()).toBe(false)
+    expect(wrapper.get('.shortcuts a').attributes('href')).toBe(links.portainer)
+    vi.mocked(getWorkbenchServices).mockResolvedValueOnce({
+      links,
+      services: [
+        { key: 'dir', connectionId: 'db', name: '原始服务' },
+        { key: 'other', connectionId: 'db', name: '重复项' },
+        { key: 'manual', name: '仅核查' },
+      ],
+    })
+    request.mockResolvedValueOnce(snapshot([item(), item({ id: 'new', name: '动态探针' })]))
+    await wrapper.get('.overview button').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('配置读取失败，使用默认展示')
+    expect(wrapper.get('.shortcuts a').attributes('href')).toBe(links.portainer)
+    expect(wrapper.findAll('tbody strong').map((el) => el.text())).toEqual([
+      '原始服务',
+      '动态探针',
+      '仅核查',
+    ])
+    expect(wrapper.get('.overview .status').text()).toBe('2 项连接正常')
     wrapper.unmount()
   })
 
@@ -179,11 +322,11 @@ describe('运行连接状态', () => {
         links: { portainer, edgeService: 'https://edge.example/' },
       })
     const wrapper = render()
-    useAuthStore().user = sessionFixture([menuFixture({ externalUrl: portainer })])
+    useAuthStore().user = admin([portainerGrant])
     await flushPromises()
     const panel = wrapper.get('[aria-label="运维快捷入口"]')
     expect(panel.text()).toContain('Portainer')
-    expect(panel.text()).toContain('EdgeService')
+    expect(panel.text()).not.toContain('EdgeService')
     expect(panel.text()).toContain('服务目录暂不可用')
     expect(panel.find('a').exists()).toBe(false)
     expect(wrapper.get('[role="alert"]').text()).toContain('trace-1')
@@ -196,7 +339,7 @@ describe('运行连接状态', () => {
     wrapper.unmount()
   })
 
-  it('入口未配置、账号没有匹配外链和目录拒绝访问时分别说明，不泄露站点地址', async () => {
+  it('入口未配置、账号未授权和目录拒绝访问时分别说明，不泄露站点地址', async () => {
     vi.mocked(getWorkbenchServices)
       .mockResolvedValueOnce({ services: [] })
       .mockResolvedValueOnce({
@@ -205,13 +348,15 @@ describe('运行连接状态', () => {
       })
       .mockRejectedValueOnce({ isAxiosError: true, response: { status: 403 } })
     const wrapper = render()
+    useAuthStore().user = admin()
     await flushPromises()
     const panel = wrapper.get('.shortcuts')
     expect(panel.text()).toContain('未配置')
     expect(panel.find('a').exists()).toBe(false)
+    useAuthStore().user = sessionFixture([menuFixture({ externalUrl: 'https://ops.example/' })])
     await wrapper.get('.overview button').trigger('click')
     await flushPromises()
-    expect(panel.text()).toContain('当前账号没有匹配的运维菜单')
+    expect(panel.text()).toContain('当前账号没有运维入口权限')
     expect(panel.html()).not.toContain('example')
     expect(panel.text()).not.toContain('Portainer')
     await wrapper.get('.overview button').trigger('click')
@@ -221,7 +366,7 @@ describe('运行连接状态', () => {
     wrapper.unmount()
   })
 
-  it('按可见 PC 菜单校验双方管理首页，断网不清除已授权入口', async () => {
+  it('启用管理员按平台授权，不依赖菜单，撤权和断网时首页与验证弹窗同步撤下地址', async () => {
     const links = {
       portainer: 'https://ops.example:9443/',
       edgeService: 'http://edge.example:18280/',
@@ -248,10 +393,7 @@ describe('运行连接状态', () => {
     expect(wrapper.find('a').exists()).toBe(false)
     const menu = menuFixture({ externalUrl: 'https://ops.example:9443' })
     const auth = useAuthStore()
-    auth.user = sessionFixture([
-      menu,
-      { ...menu, menuId: 2, externalUrl: links.edgeService, visible: false },
-    ])
+    auth.user = { ...admin([portainerGrant]), menus: [{ ...menu, visible: false }] }
     await flushPromises()
     expect(wrapper.findAll('a')).toHaveLength(1)
     expect(wrapper.get('a').attributes()).toMatchObject({
@@ -261,7 +403,7 @@ describe('运行连接状态', () => {
     })
     await wrapper.get('tbody button').trigger('click')
     expect(wrapper.find('.dialog a').exists()).toBe(false)
-    auth.user = sessionFixture([menu, { ...menu, menuId: 2, externalUrl: links.edgeService }])
+    auth.user = admin()
     await flushPromises()
     expect(wrapper.get('.dialog').text()).toContain('查看客户端列表')
     expect(wrapper.get('.dialog').text()).toContain('通信结果失败')
@@ -270,24 +412,117 @@ describe('运行连接状态', () => {
       rel: 'noopener noreferrer',
       href: links.edgeService,
     })
+    auth.user = admin([portainerGrant])
+    await flushPromises()
+    expect(wrapper.html()).not.toContain('edge.example')
+    expect(wrapper.find('.dialog a').exists()).toBe(false)
+    auth.user = admin()
     await wrapper.get('.close').trigger('click')
     expect(wrapper.find('.dialog').exists()).toBe(false)
     await wrapper.get('tbody button').trigger('click')
     expect(wrapper.get('.dialog').text()).toContain('客户端在线不代表扫码成功')
-    await wrapper.get('.close').trigger('click')
+    expect(wrapper.findAll('a')).toHaveLength(3)
     vi.mocked(getWorkbenchServices).mockRejectedValueOnce(new Error())
     request.mockRejectedValueOnce(new Error())
     await wrapper.get('.overview button').trigger('click')
     await flushPromises()
     expect(wrapper.text()).toContain('服务目录读取失败')
     expect(wrapper.text()).toContain('数据已过期')
-    expect(wrapper.findAll('a')).toHaveLength(2)
+    expect(wrapper.findAll('a')).toHaveLength(0)
+    expect(wrapper.html()).not.toContain('example')
     expect(wrapper.get('tbody .status').text()).toBe('待核实')
     wrapper.unmount()
   })
 
-  it('拒绝非管理首页、携带凭证的链接和其他终端的菜单', () => {
-    const base = menuFixture()
+  it('配置保存后用新目录更新已打开的验证弹窗，停用不回退，MQTT Broker 不变', async () => {
+    const services = [
+      {
+        key: 'mqtt',
+        connectionId: 'nari.mqtt',
+        name: '物流 MQTT',
+        address: 'broker.example:1883',
+        linkKey: 'edgeService',
+      },
+    ]
+    request.mockResolvedValue(snapshot([item({ id: 'nari.mqtt' })]))
+    const get = vi.mocked(getWorkbenchServices)
+    const portainer = 'https://ops.example/'
+    get
+      .mockResolvedValueOnce({
+        services,
+        links: { portainer, edgeService: 'https://old.example/' },
+      })
+      .mockResolvedValueOnce({
+        services,
+        links: { portainer, edgeService: 'https://new.example/' },
+      })
+      .mockResolvedValueOnce({ services, links: { portainer } })
+    const wrapper = render()
+    useAuthStore().user = admin()
+    await flushPromises()
+    await wrapper.get('tbody button').trigger('click')
+    expect(wrapper.get('.dialog a').attributes('href')).toBe('https://old.example/')
+    await refreshWorkbenchDirectory()
+    await flushPromises()
+    expect(wrapper.get('.dialog a').attributes('href')).toBe('https://new.example/')
+    expect(wrapper.get('.shortcuts .edgeService').attributes('href')).toBe('https://new.example/')
+    await refreshWorkbenchDirectory()
+    await flushPromises()
+    expect(wrapper.find('.dialog a').exists()).toBe(false)
+    expect(wrapper.get('.dialog').text()).toContain('broker.example:1883')
+    expect(wrapper.findAll('a')).toHaveLength(1)
+    expect(wrapper.get('.shortcuts a').attributes('href')).toBe(portainer)
+    expect(get).toHaveBeenCalledTimes(3)
+    expect(getOverviewSettings).toHaveBeenCalledOnce()
+    wrapper.unmount()
+  })
+
+  it('保存后新目录优先，忽略迟到的旧地址；刷新失败时也不回退', async () => {
+    const get = vi.mocked(getWorkbenchServices)
+    let finish!: () => void
+    get
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = () => resolve({ services: [], links: { portainer: 'https://old.example/' } })
+          }),
+      )
+      .mockResolvedValueOnce({ services: [], links: { portainer: 'https://new.example/' } })
+      .mockRejectedValueOnce(new Error('offline'))
+    const wrapper = render()
+    useAuthStore().user = admin()
+    await refreshWorkbenchDirectory()
+    expect(get.mock.calls[0]![0]!.aborted).toBe(true)
+    finish()
+    await flushPromises()
+    expect(wrapper.get('.shortcuts a').attributes('href')).toBe('https://new.example/')
+    await expect(refreshWorkbenchDirectory()).rejects.toThrow('offline')
+    await flushPromises()
+    expect(wrapper.find('.shortcuts a').exists()).toBe(false)
+    expect(wrapper.get('.shortcuts').text()).toContain('服务目录暂不可用')
+    wrapper.unmount()
+  })
+
+  it('仅启用的 admin 角色与精确的平台权限同时存在才有入口', () => {
+    const links = { edgeService: 'https://edge.example' }
+    const user = admin()
+    const role = user.roles[0]!
+    for (const invalid of [
+      null,
+      sessionFixture([]),
+      { ...user, roles: [] },
+      { ...user, roles: [{ ...role, status: 0 }] },
+      { ...user, roles: [{ ...role, roleCode: 'ADMIN' }] },
+      admin([]),
+      admin(['*', 'nari:workbench:edgeservice']),
+    ])
+      expect(managementLinks(links, invalid)).toEqual([])
+    expect(managementLinks(links, admin([edgeGrant]))).toMatchObject([
+      { href: 'https://edge.example/' },
+    ])
+  })
+
+  it('拒绝非管理首页和携带凭证的链接，单项异常不禁用另一个平台', () => {
     for (const url of [
       'javascript:alert(1)',
       '//fake',
@@ -296,16 +531,9 @@ describe('运行连接状态', () => {
       'http://ops.example/path',
       'https://ops.example#fragment',
     ]) {
-      expect(managementLinks({ edgeService: url }, [{ ...base, externalUrl: url }])).toEqual([])
+      const sites = managementLinks({ edgeService: url, portainer: 'https://ops.example' }, admin())
+      expect(sites.map((site) => site.href)).toEqual(['https://ops.example/', undefined])
     }
-    const externalUrl = 'https://ops.example'
-    expect(
-      managementLinks({ portainer: externalUrl }, [
-        { ...base, externalUrl, terminalType: 'PDA' },
-        { ...base, externalUrl, status: 0 },
-        { ...base, externalUrl: externalUrl + '.evil' },
-      ]),
-    ).toEqual([])
     expect(displayAddress('jdbc:mysql://db:1234/path')).toBe('未配置')
     expect(displayAddress('name:pw@host')).toBe('未配置')
     expect(displayAddress('host:1234')).toBe('host:1234')
@@ -327,7 +555,7 @@ describe('运行连接状态', () => {
     wrapper.unmount()
   })
 
-  it('三路独立加载，轮询不刷目录，手动不重复提交，快照过期或失败保留历史提醒和时间', async () => {
+  it('四路独立加载，轮询不刷目录和配置，手动不重复提交，快照过期或失败保留历史提醒和时间', async () => {
     const alerts = ['昨天登录失败', '昨日任务失败', '昨天登录失败', '<img src=x>']
     vi.mocked(getDashboardOverview)
       .mockResolvedValueOnce({ snapshotTime: timestamp, alerts })
@@ -342,6 +570,7 @@ describe('运行连接状态', () => {
     expect(wrapper.get('.note').text()).toBe('<img src=x>')
     await vi.advanceTimersByTimeAsync(15000)
     expect(getWorkbenchServices).toHaveBeenCalledTimes(1)
+    expect(getOverviewSettings).toHaveBeenCalledTimes(1)
     expect(getDashboardOverview).toHaveBeenCalledTimes(2)
     expect(refreshDashboardOverview).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('快照已过期')
@@ -350,6 +579,7 @@ describe('运行连接状态', () => {
     await Promise.all([button.trigger('click'), button.trigger('click')])
     await flushPromises()
     expect(getWorkbenchServices).toHaveBeenCalledTimes(2)
+    expect(getOverviewSettings).toHaveBeenCalledTimes(2)
     expect(refreshDashboardOverview).toHaveBeenCalledTimes(1)
     expect(getDashboardOverview).toHaveBeenCalledTimes(2)
     expect(wrapper.get('.snapshot').text()).toContain('2026-11-16 16:00:00')
@@ -451,12 +681,13 @@ describe('运行连接状态', () => {
     request.mockResolvedValueOnce(
       snapshot([
         item({ id: 'z', group: 'INTEGRATION', name: 'MES' }),
-        item({ id: 'b', name: '缓存' }),
-        item({ id: 'a', name: '数据库' }),
+        item({ id: 'b', group: 'FOUNDATION', name: '缓存' }),
+        item({ id: 'a', group: 'FOUNDATION', name: '数据库' }),
       ]),
     )
     const wrapper = render()
     await flushPromises()
+    await wrapper.get('[aria-label="显示基础服务"]').trigger('click')
     expect(wrapper.findAll('tbody strong').map((el) => el.text())).toEqual([
       '缓存',
       '数据库',

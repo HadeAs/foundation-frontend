@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Modal as AModal } from 'ant-design-vue'
 import { computed, ref } from 'vue'
-import { displayAddress, verificationPath, type ManagementLink } from './management-links'
+import { verificationPath, type ManagementLink } from './management-links'
 import { time, type ServiceRow } from './runtime-connections'
 
 const props = defineProps<{ row: ServiceRow; links: ManagementLink[] }>()
@@ -24,7 +24,7 @@ const communication = computed(() => {
     :after-close="() => emit('close')"
   >
     <div class="verify">
-      <div class="meta">{{ row.group }} / {{ displayAddress(row.service.address) }}</div>
+      <div class="meta">{{ row.group }} / {{ row.address }}</div>
       <div>
         {{ row.service.protocol || row.item?.kind || '—' }} ·
         {{ row.service.purpose || '未配置用途' }}

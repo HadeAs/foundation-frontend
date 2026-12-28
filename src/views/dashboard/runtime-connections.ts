@@ -1,5 +1,13 @@
-import type { RuntimeConnection, WorkbenchDirectory, WorkbenchService } from '@/api/dashboard'
+import type { RuntimeConnection, WorkbenchDirectory } from '@/api/dashboard'
+import {
+  CALLBACKS_ID,
+  TRANSPORT_ID,
+  isVisible,
+  mergeServices,
+  type OverviewSettings,
+} from '@/business/workbench/overview'
 import { formatDateTime } from '@/utils/date'
+import { displayAddress } from './management-links'
 
 export const connectionStates = {
   DOWN: { label: '异常', color: 'error', rank: 0 },
@@ -9,6 +17,8 @@ export const connectionStates = {
   DISABLED: { label: '已停用', color: 'idle', rank: 4 },
   UNCONFIGURED: { label: '未配置', color: 'idle', rank: 5 },
 } as const
+
+const businessNotice = { label: '业务提醒', color: 'warning', rank: 1 } as const
 
 export function time(value?: string | null, short = false) {
   if (!value || !Number.isFinite(Date.parse(value))) return '—'
@@ -31,6 +41,13 @@ export function connectionState(item: RuntimeConnection, serverNow: number, fail
   if (serverNow - checkedAt >= ttl * 1000) {
     return { ...connectionStates.UNKNOWN, reason: '检测结果已过期' }
   }
+  if (
+    item.id === TRANSPORT_ID &&
+    item.status === 'UNKNOWN' &&
+    item.message?.startsWith('运输挂起 ')
+  ) {
+    return { ...businessNotice, reason: '' }
+  }
   const status =
     item.status && Object.hasOwn(connectionStates, item.status) ? item.status : 'UNKNOWN'
   return { ...connectionStates[status], reason: '' }
@@ -41,69 +58,71 @@ export function buildRows(
   items: RuntimeConnection[],
   serverNow: number,
   failed: boolean,
+  settings: OverviewSettings,
+  showFoundation: boolean,
 ) {
-  const probes = new Map(items.filter((item) => item.id).map((item) => [item.id, item]))
-  const seen = new Set<string>()
   const groups = { FOUNDATION: '基础服务', INTEGRATION: '外部系统' }
-  function row(service: WorkbenchService, item?: RuntimeConnection) {
-    const manual = !service.connectionId && !item
-    const id = service.connectionId || item?.id || ''
-    const group =
-      item?.group ||
-      (id.startsWith('foundation.')
+  return mergeServices(directory, items)
+    .filter((entry) => isVisible(entry, settings, showFoundation))
+    .map((entry) => {
+      const { service, item, manual, id, foundation } = entry
+      const cfg = settings.get(id)
+      const group = foundation
         ? 'FOUNDATION'
-        : id.startsWith('nari.')
-          ? 'INTEGRATION'
-          : undefined)
-    const display = manual
-      ? { label: '待核查', color: 'idle', rank: 6, reason: '仅展示配置，需核对已有业务记录。' }
-      : item
-        ? connectionState(item, serverNow, failed)
-        : { ...connectionStates.UNKNOWN, reason: '尚未取得该服务的检测结果' }
-    return {
-      key: service.key,
-      service,
-      item,
-      manual,
-      display,
-      name: service.name || item?.name || id || '—',
-      group: manual ? '人工核查' : group ? groups[group] : '未分组',
-      groupIndex: manual ? 3 : group === 'FOUNDATION' ? 0 : group === 'INTEGRATION' ? 1 : 2,
-    }
-  }
-
-  const rows = []
-  for (const service of directory?.services || []) {
-    const id = service.connectionId
-    if (id && seen.has(id)) continue
-    if (id) seen.add(id)
-    rows.push(row(service, id ? probes.get(id) : undefined))
-  }
-  for (const [index, item] of items.entries()) {
-    if (item.id && seen.has(item.id)) continue
-    if (item.id) seen.add(item.id)
-    rows.push(row({ key: 'probe:' + (item.id || '#' + index), connectionId: item.id }, item))
-  }
-  return rows.sort((a, b) => a.display.rank - b.display.rank || a.groupIndex - b.groupIndex)
+        : item?.group || (id.startsWith('nari.') ? 'INTEGRATION' : undefined)
+      const display = manual
+        ? { label: '待核查', color: 'idle', rank: 6, reason: '仅展示配置，需核对已有业务记录。' }
+        : item
+          ? connectionState(item, serverNow, failed)
+          : { ...connectionStates.UNKNOWN, reason: '尚未取得该服务的检测结果' }
+      return {
+        ...entry,
+        display,
+        name: cfg?.name ?? entry.name,
+        address:
+          id === CALLBACKS_ID || id === TRANSPORT_ID ? '项目核查' : displayAddress(service.address),
+        order: cfg?.sort ?? 10000,
+        include: cfg?.summary ?? true,
+        group: manual ? '人工核查' : group ? groups[group] : '未分组',
+        groupIndex: manual ? 3 : foundation ? 0 : group === 'INTEGRATION' ? 1 : 2,
+      }
+    })
+    .sort(
+      (a, b) => a.order - b.order || a.display.rank - b.display.rank || a.groupIndex - b.groupIndex,
+    )
 }
 
 export type ServiceRow = ReturnType<typeof buildRows>[number]
 
 export function connectionSummary(rows: ServiceRow[]) {
   const active = rows.filter(
-    (row) => !row.manual && row.item?.status !== 'DISABLED' && row.item?.status !== 'UNCONFIGURED',
+    (row) =>
+      row.include &&
+      !row.manual &&
+      row.item?.status !== 'DISABLED' &&
+      row.item?.status !== 'UNCONFIGURED',
   )
   if (!active.length) return { label: '暂无有效监测', color: 'idle' }
-  const warnings = [connectionStates.DOWN, connectionStates.WARN, connectionStates.UNKNOWN]
+  const warnings = [
+    connectionStates.DOWN,
+    connectionStates.WARN,
+    businessNotice,
+    connectionStates.UNKNOWN,
+  ]
     .map((state) => ({
       ...state,
-      count: active.filter((row) => row.display.rank === state.rank).length,
+      count: active.filter((row) => row.display.label === state.label).length,
     }))
     .filter((state) => state.count)
   if (warnings.length) {
     return {
       label: warnings
-        .map((state) => state.count + (warnings.length === 1 ? ' 项连接' : ' 项') + state.label)
+        .map(
+          (state) =>
+            state.count +
+            (warnings.length === 1 && state.label !== businessNotice.label ? ' 项连接' : ' 项') +
+            state.label,
+        )
         .join(' · '),
       color: warnings[0].color,
     }

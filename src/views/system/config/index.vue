@@ -26,6 +26,7 @@ import { computed, nextTick, reactive, ref } from 'vue'
 import {
   createConfig,
   deleteConfig,
+  managedConfigMessage,
   pageConfigs,
   refreshConfigCache,
   updateConfig,
@@ -34,6 +35,7 @@ import {
 } from '@/api/config'
 import { getErrorMessage } from '@/api/http'
 import { isManagedJdbcKey, MANAGED_JDBC_MESSAGE, type JdbcProfile } from '@/api/jdbc-config'
+import { isLinksKey, isOverviewKey } from '@/api/workbench-config'
 import ResizableTable from '@/components/common/ResizableTable.vue'
 import { useTablePagination } from '@/composables/use-table-pagination'
 import { useUnsavedChanges } from '@/composables/use-unsaved-changes'
@@ -42,6 +44,8 @@ import { createLatestRequest } from '@/utils/latest-request'
 
 import { getConfigValueError, type ConfigValueType } from './value'
 import JdbcConfigModal from './JdbcConfigModal.vue'
+import LinksConfigModal from './LinksConfigModal.vue'
+import OverviewConfigModal from './OverviewConfigModal.vue'
 
 type ConfigScope = 'FOUNDATION' | 'BUSINESS'
 type ConfigForm = Omit<ConfigRequest, 'configType' | 'configScope'> & {
@@ -82,6 +86,8 @@ const deletingId = ref<number>()
 const editingId = ref<number>()
 const formRef = ref<FormInstance>()
 const jdbcProfile = ref<JdbcProfile>()
+const overviewOpen = ref(false)
+const linksOpen = ref(false)
 
 const columns: TableColumnsType = [
   { title: '参数键', dataIndex: 'configKey', key: 'configKey', width: 210 },
@@ -117,7 +123,8 @@ const rules: FormProps['rules'] = {
     { required: true, message: '请输入参数键', trigger: 'blur' },
     {
       validator: async () => {
-        if (isManagedJdbcKey(form.configKey)) throw new Error(MANAGED_JDBC_MESSAGE)
+        const reason = managedConfigMessage(form.configKey)
+        if (reason) throw new Error(reason)
       },
       trigger: 'blur',
     },
@@ -195,7 +202,7 @@ function openEdit(record: SysConfig) {
   if (
     record.configId === undefined ||
     record.editable === false ||
-    isManagedJdbcKey(record.configKey)
+    managedConfigMessage(record.configKey)
   )
     return
   editingId.value = record.configId
@@ -240,7 +247,7 @@ async function remove(record: SysConfig) {
   if (
     record.configId === undefined ||
     record.editable === false ||
-    isManagedJdbcKey(record.configKey)
+    managedConfigMessage(record.configKey)
   )
     return
   deletingId.value = record.configId
@@ -314,6 +321,8 @@ load()
               </a-menu>
             </template>
           </a-dropdown>
+          <a-button @click="overviewOpen = true">运行概览配置</a-button>
+          <a-button @click="linksOpen = true">运维快捷入口配置</a-button>
           <a-button :loading="refreshingCache" @click="refreshCache">刷新缓存</a-button>
           <a-button type="primary" @click="openCreate">新增参数</a-button>
         </div>
@@ -335,7 +344,10 @@ load()
             <code class="config-key">{{ record.configKey || '—' }}</code>
           </template>
           <template v-else-if="column.key === 'configValue'">
+            <span v-if="isOverviewKey(record.configKey)">运行概览配置</span>
+            <span v-else-if="isLinksKey(record.configKey)">运维快捷入口配置</span>
             <span
+              v-else
               class="cell-text"
               :title="
                 isManagedJdbcKey(record.configKey)
@@ -366,11 +378,13 @@ load()
           <template v-else-if="column.key === 'editable'">
             <a-tag
               :color="
-                record.editable === false || isManagedJdbcKey(record.configKey) ? 'orange' : 'green'
+                record.editable === false || managedConfigMessage(record.configKey)
+                  ? 'orange'
+                  : 'green'
               "
             >
               {{
-                isManagedJdbcKey(record.configKey)
+                managedConfigMessage(record.configKey)
                   ? '受管'
                   : record.editable === false
                     ? '受保护'
@@ -382,7 +396,22 @@ load()
             <span class="cell-text">{{ formatDateTime(record.updatedTime) }}</span>
           </template>
           <template v-else-if="column.key === 'action'">
+            <a-button
+              v-if="isOverviewKey(record.configKey)"
+              type="link"
+              size="small"
+              @click="overviewOpen = true"
+              >配置</a-button
+            >
+            <a-button
+              v-else-if="isLinksKey(record.configKey)"
+              type="link"
+              size="small"
+              @click="linksOpen = true"
+              >配置</a-button
+            >
             <div
+              v-else
               class="row-actions"
               :title="isManagedJdbcKey(record.configKey) ? MANAGED_JDBC_MESSAGE : undefined"
             >
@@ -419,6 +448,8 @@ load()
       </ResizableTable>
     </section>
 
+    <OverviewConfigModal v-if="overviewOpen" @close="overviewOpen = false" @saved="load" />
+    <LinksConfigModal v-if="linksOpen" @close="linksOpen = false" @saved="load" />
     <JdbcConfigModal
       v-if="jdbcProfile"
       :key="jdbcProfile"
@@ -496,6 +527,13 @@ load()
 </template>
 
 <style scoped>
+.table-toolbar .toolbar-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.table-toolbar h1 {
+  flex-shrink: 0;
+}
 .query-fields {
   display: grid;
   width: min(820px, 70%);

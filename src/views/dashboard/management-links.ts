@@ -1,10 +1,6 @@
 import type { ManagementSite, WorkbenchDirectory } from '@/api/dashboard'
-import { isMenuForCurrentTerminal, type SysMenu } from '@/router/dynamic'
-
-const platforms = [
-  { key: 'portainer', name: 'Portainer', description: '容器管理与服务日志' },
-  { key: 'edgeService', name: 'EdgeService', description: 'MQTT 客户端与设备连接' },
-] as const
+import type { SessionUser } from '@/auth/session'
+import { normalizeRoot, platforms } from '@/business/workbench/links'
 
 function homepage(raw?: string | null) {
   if (typeof raw !== 'string' || !/^https?:\/\/(?:[\w.-]+|\[[\da-f:]+\])(?::\d+)?\/?$/i.test(raw))
@@ -22,30 +18,22 @@ export function displayAddress(address?: string) {
   return address
 }
 
-// 仅用于展示不可点击的状态；已配置但没有菜单权限的站点不参与占位。
-export function unconfiguredSites(links: WorkbenchDirectory['links']) {
-  return platforms.filter((site) => !homepage(links?.[site.key]))
-}
-
-export function managementLinks(links: WorkbenchDirectory['links'], menus: SysMenu[]) {
-  const allowed = new Set(
-    menus
-      .filter(
-        (menu) =>
-          menu.menuType === 'MENU' &&
-          menu.status === 1 &&
-          menu.visible !== false &&
-          isMenuForCurrentTerminal(menu),
-      )
-      .map((menu) => homepage(menu.externalUrl)),
+export function managementLinks(links: WorkbenchDirectory['links'], user?: SessionUser | null) {
+  const roles = user?.roles
+  const permissions = user?.permissions
+  if (
+    !Array.isArray(roles) ||
+    !Array.isArray(permissions) ||
+    !roles.some((role) => role?.roleCode === 'admin' && role.status === 1)
   )
-  return platforms.flatMap((platform) => {
-    const href = homepage(links?.[platform.key])
-    return href && allowed.has(href) ? [{ ...platform, href }] : []
-  })
+    return []
+  const grants = new Set(permissions)
+  return platforms
+    .filter(({ key }) => grants.has('nari:workbench:' + key))
+    .map((site) => ({ ...site, href: normalizeRoot(links?.[site.key]) }))
 }
 
-export type ManagementLink = ReturnType<typeof managementLinks>[number]
+export type ManagementLink = ReturnType<typeof managementLinks>[number] & { href: string }
 export function verificationPath(key: ManagementSite) {
   return key === 'edgeService'
     ? 'EdgeService → MQTT 客户端列表'

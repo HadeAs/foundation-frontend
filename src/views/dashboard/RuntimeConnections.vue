@@ -1,12 +1,15 @@
 <script setup lang="ts">
 import { LoadingOutlined } from '@ant-design/icons-vue'
+import { Switch as ASwitch } from 'ant-design-vue'
 import { computed, onDeactivated, ref, watch } from 'vue'
-import { displayAddress, type ManagementLink } from './management-links'
+import type { ManagementLink } from './management-links'
 import { time, type ServiceRow } from './runtime-connections'
 import VerificationModal from './VerificationModal.vue'
 
+const showFoundation = defineModel<boolean>('showFoundation', { required: true })
 const props = defineProps<{
   rows: ServiceRow[]
+  settingsError: boolean
   links: ManagementLink[]
   loading: boolean
   connectionError: string
@@ -35,10 +38,15 @@ onDeactivated(() => {
   <article class="connections" aria-label="运行连接">
     <header>
       <h2>运行连接</h2>
+      <label class="foundation"
+        >显示基础服务
+        <a-switch v-model:checked="showFoundation" size="small" aria-label="显示基础服务" />
+      </label>
       <small v-if="rows.length"
         >{{ rows.length - manualNames.length }} 项监测 / {{ manualNames.length }} 项人工核查</small
       >
     </header>
+    <p v-if="settingsError" role="alert">配置读取失败，使用默认展示</p>
     <p v-if="directoryError" role="alert">服务目录读取失败：{{ directoryError }}</p>
     <p v-if="connectionError" role="alert">连接状态读取失败：{{ connectionError }}</p>
     <div v-if="!rows.length" class="placeholder">
@@ -75,9 +83,7 @@ onDeactivated(() => {
             <th scope="row" :title="row.group + ' · ' + row.name">
               <strong>{{ row.name }}</strong>
             </th>
-            <td :title="displayAddress(row.service.address)">
-              {{ displayAddress(row.service.address) }}
-            </td>
+            <td :title="row.address">{{ row.address }}</td>
             <td>
               <span
                 class="status"
@@ -132,7 +138,17 @@ footer {
   gap: 6px;
 }
 header {
+  flex-wrap: wrap;
   padding-block: clamp(9px, 1.8vh, 20px);
+}
+.foundation {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 auto 0 8px;
+  color: var(--secondary);
+  font-size: 13px;
+  cursor: pointer;
 }
 footer {
   padding-block: 1.4vh;
@@ -155,6 +171,7 @@ p {
 .table-wrap {
   flex: 1;
   min-height: 0;
+  overflow: auto;
 }
 table {
   width: 100%;
@@ -213,7 +230,7 @@ td:nth-child(2) {
 tbody tr:hover {
   background: var(--shell-hover);
 }
-button {
+button:not(.ant-switch) {
   border: 0;
   background: none;
   color: var(--accent);
@@ -221,7 +238,7 @@ button {
   cursor: pointer;
   font-size: 13px;
 }
-button:hover {
+button:not(.ant-switch):hover {
   text-decoration: underline;
 }
 button:disabled {

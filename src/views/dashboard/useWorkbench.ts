@@ -11,9 +11,15 @@ import {
   type WorkbenchDirectory,
 } from '@/api/dashboard'
 import { getErrorMessage } from '@/api/http'
+import { getOverviewSettings } from '@/api/workbench-config'
+import type { OverviewSettings } from '@/business/workbench/overview'
+import { onDirectoryRefresh } from '@/composables/workbench-directory'
 
 export function useWorkbench() {
   const directory = shallowRef<WorkbenchDirectory>()
+  const settings = shallowRef<OverviewSettings>(new Map())
+  const settingsError = ref('')
+  const settingsBusy = ref(false)
   const connections = shallowRef<RuntimeConnectionsOverview>()
   const overview = shallowRef<DashboardOverview>()
   const directoryError = ref('')
@@ -25,7 +31,12 @@ export function useWorkbench() {
   const overviewBusy = ref(false)
   const refreshing = ref(false)
   const busy = computed(
-    () => directoryBusy.value || connectionBusy.value || overviewBusy.value || refreshing.value,
+    () =>
+      directoryBusy.value ||
+      settingsBusy.value ||
+      connectionBusy.value ||
+      overviewBusy.value ||
+      refreshing.value,
   )
   const expired = ref(false)
   const elapsed = ref(0)
@@ -34,6 +45,7 @@ export function useWorkbench() {
   let active = false
   let receivedAt = 0
   let controller: AbortController | undefined
+  let directoryController: AbortController | undefined
   let pollTimer: ReturnType<typeof setTimeout> | undefined
   let clockTimer: ReturnType<typeof setInterval> | undefined
 
@@ -42,6 +54,9 @@ export function useWorkbench() {
     clearInterval(clockTimer)
     controller?.abort()
     controller = undefined
+    directoryController?.abort()
+    if (directory.value) directory.value = { ...directory.value, links: undefined }
+    settingsBusy.value = false
     directoryBusy.value = connectionBusy.value = overviewBusy.value = refreshing.value = false
   }
 
@@ -51,6 +66,7 @@ export function useWorkbench() {
     loading: typeof directoryBusy,
     error: typeof directoryError,
     apply: (value: T) => void,
+    onFailure?: (status?: number) => void,
   ) {
     if (signal.aborted || loading.value) return
     loading.value = true
@@ -68,15 +84,38 @@ export function useWorkbench() {
         stop()
         return
       }
-      if (request === getWorkbenchServices) {
-        directoryDenied.value = status === 403
-        if (directoryDenied.value) directory.value = undefined
-      }
+      onFailure?.(status)
       error.value = status === 403 ? '访问被拒绝，权限不足' : getErrorMessage(cause)
     } finally {
       if (!signal.aborted) loading.value = false
     }
   }
+
+  function readDirectory(request = getWorkbenchServices) {
+    directoryController?.abort()
+    directoryController = new AbortController()
+    directoryBusy.value = false
+    return read(
+      directoryController.signal,
+      request,
+      directoryBusy,
+      directoryError,
+      (value) => {
+        directoryDenied.value = false
+        directory.value = value
+      },
+      (status) => {
+        directoryDenied.value = status === 403
+        directory.value = undefined
+      },
+    )
+  }
+
+  onDirectoryRefresh((request) => {
+    // 立即失效旧链接，但保留服务行，让已打开的验证弹窗能跟随新目录更新。
+    if (directory.value) directory.value = { ...directory.value, links: undefined }
+    if (controller) void readDirectory(() => request)
+  })
 
   async function poll(signal: AbortSignal) {
     await read(signal, getRuntimeConnections, connectionBusy, connectionError, (value) => {
@@ -113,10 +152,19 @@ export function useWorkbench() {
         },
       ),
       mode !== 'poll' &&
-        read(signal, getWorkbenchServices, directoryBusy, directoryError, (value) => {
-          directoryDenied.value = false
-          directory.value = value
-        }),
+        read(
+          signal,
+          getOverviewSettings,
+          settingsBusy,
+          settingsError,
+          (value) => {
+            settings.value = value
+          },
+          () => {
+            settings.value = new Map()
+          },
+        ),
+      mode !== 'poll' && readDirectory(),
     ])
     if (manual && !signal.aborted) refreshing.value = false
   }
@@ -159,6 +207,8 @@ export function useWorkbench() {
 
   return {
     directory,
+    settings,
+    settingsError,
     connections,
     overview,
     serverNow,

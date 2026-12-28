@@ -2,11 +2,23 @@ import type { components } from '@/types/api'
 
 import { apiClient, ApiError, type ApiResult, requireVersion, unwrapResult } from './http'
 import { isManagedJdbcKey, MANAGED_JDBC_MESSAGE } from './jdbc-config'
+import { isLinksKey, isOverviewKey } from './workbench-config'
 
 export type SysConfig = components['schemas']['SysConfig']
 export type ConfigRequest = components['schemas']['ConfigRequest']
 export type ConfigUpdateRequest = components['schemas']['ConfigUpdateRequest']
 export type ConfigPage = components['schemas']['PageResultSysConfig']
+
+export function managedConfigMessage(key?: string) {
+  if (isManagedJdbcKey(key)) return MANAGED_JDBC_MESSAGE
+  if (isOverviewKey(key)) return '请通过“运行概览配置”维护该参数'
+  if (isLinksKey(key)) return '请通过“运维快捷入口配置”维护该参数'
+}
+
+function assertOrdinaryKey(key: string) {
+  const reason = managedConfigMessage(key)
+  if (reason) throw new ApiError(reason)
+}
 
 export async function pageConfigs(
   page: number,
@@ -29,7 +41,7 @@ export async function pageConfigs(
 }
 
 export async function createConfig(request: ConfigRequest) {
-  if (isManagedJdbcKey(request.configKey)) throw new ApiError(MANAGED_JDBC_MESSAGE)
+  assertOrdinaryKey(request.configKey)
   return unwrapResult(await apiClient.post<ApiResult<SysConfig>>('/api/v1/system/configs', request))
 }
 
@@ -38,7 +50,7 @@ export async function updateConfig(
   request: Omit<ConfigUpdateRequest, 'version'>,
   version: number | undefined,
 ) {
-  if (isManagedJdbcKey(request.configKey)) throw new ApiError(MANAGED_JDBC_MESSAGE)
+  assertOrdinaryKey(request.configKey)
   return unwrapResult(
     await apiClient.put<ApiResult<SysConfig>>(`/api/v1/system/configs/${configId}`, {
       ...request,
