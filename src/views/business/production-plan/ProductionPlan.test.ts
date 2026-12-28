@@ -18,6 +18,7 @@ vi.mock('@/api/basic-data', async (original) => ({
   getBasicData: vi.fn(),
 }))
 const wrappers: Array<ReturnType<typeof mount>> = []
+const emptyPage: api.ProductionPlanPage = { records: [], total: 0, pages: 0, current: 1, size: 20 }
 function create() {
   const wrapper = mount(ProductionPlan)
   wrappers.push(wrapper)
@@ -51,6 +52,9 @@ beforeEach(() => {
       { id: 2, planNo: '00002', orderNo: '000123', planStatus: 'EXECUTING' },
     ],
     total: 42,
+    current: 1,
+    size: 20,
+    pages: 3,
   })
   vi.mocked(basicApi.getBasicData).mockImplementation(async (type, id) =>
     type === 'line'
@@ -171,12 +175,12 @@ describe('生产计划正式页面本地 DOM', () => {
           resolve = done
         }),
       )
-      .mockResolvedValue({ records: [], total: 0 })
+      .mockResolvedValue(emptyPage)
     const wrapper = create()
     expect(wrapper.text()).toContain('加载中')
     await button(wrapper, '查询').trigger('click')
     await flushPromises()
-    resolve({ records: [{ id: 9, planNo: 'LATE' }], total: 1 })
+    resolve({ ...emptyPage, records: [{ id: 9, planNo: 'LATE' }], total: 1, pages: 1 })
     await flushPromises()
     expect(wrapper.text()).toContain('暂无生产计划')
     expect(wrapper.text()).not.toContain('LATE')
@@ -186,7 +190,7 @@ describe('生产计划正式页面本地 DOM', () => {
     expect(wrapper.text()).toContain('加载失败')
     expect(wrapper.text()).toContain('无查询权限')
     expect(wrapper.text()).not.toContain('共 0 条')
-    vi.mocked(api.pageProductionPlans).mockResolvedValue({ records: [], total: 0 })
+    vi.mocked(api.pageProductionPlans).mockResolvedValue(emptyPage)
     await button(wrapper, '重新加载').trigger('click')
     await flushPromises()
     expect(wrapper.text()).toContain('暂无生产计划')
@@ -197,7 +201,7 @@ describe('生产计划正式页面本地 DOM', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('ID 3（名称加载失败）')
     expect(wrapper.text()).toContain('ID 4（名称加载失败）')
-    vi.mocked(api.pageProductionPlans).mockResolvedValue({ records: [], total: 0 })
+    vi.mocked(api.pageProductionPlans).mockResolvedValue(emptyPage)
     wrapper
       .findComponent(ResizableTable)
       .vm.$emit('change', { current: 3, pageSize: 20 }, {}, {}, { action: 'paginate' })

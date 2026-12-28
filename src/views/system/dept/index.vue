@@ -66,6 +66,7 @@ const columns: TableColumnsType = [
 function defaultForm(parentId?: number): DeptForm {
   return {
     deptId: undefined,
+    version: undefined,
     parentId,
     deptCode: '',
     deptName: '',

@@ -33,17 +33,29 @@ function create() {
 }
 beforeEach(() => {
   vi.clearAllMocks()
+  const defaults = {
+    configScope: 'BUSINESS',
+    configType: 'string',
+    configGroup: null,
+    remark: null,
+    createdTime: null,
+    updatedTime: null,
+    sensitiveFlag: false,
+    editable: true,
+  }
   vi.mocked(api.pageConfigs).mockResolvedValue({
+    size: 20,
+    current: 1,
+    pages: 1,
     records: [
       {
+        ...defaults,
         configId: 1,
         configKey: 'NaRi.JdBc.MeS',
         configValue: 'must-not-display',
-        editable: true,
-        sensitiveFlag: false,
         version: 1,
       },
-      { configId: 2, configKey: 'ordinary', configValue: 'normal', editable: true, version: 2 },
+      { ...defaults, configId: 2, configKey: 'ordinary', configValue: 'normal', version: 2 },
     ],
     total: 2,
   })

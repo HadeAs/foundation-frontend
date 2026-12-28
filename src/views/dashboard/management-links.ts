@@ -6,7 +6,7 @@ const platforms = [
   { key: 'edgeService', name: 'EdgeService', description: 'MQTT 客户端与设备连接' },
 ] as const
 
-function homepage(raw?: string) {
+function homepage(raw?: string | null) {
   if (typeof raw !== 'string' || !/^https?:\/\/(?:[\w.-]+|\[[\da-f:]+\])(?::\d+)?\/?$/i.test(raw))
     return
   try {
@@ -20,6 +20,11 @@ export function displayAddress(address?: string) {
   if (typeof address !== 'string' || !homepage('http://' + address) || address.includes('/'))
     return '未配置'
   return address
+}
+
+// 仅用于展示不可点击的状态；已配置但没有菜单权限的站点不参与占位。
+export function unconfiguredSites(links: WorkbenchDirectory['links']) {
+  return platforms.filter((site) => !homepage(links?.[site.key]))
 }
 
 export function managementLinks(links: WorkbenchDirectory['links'], menus: SysMenu[]) {

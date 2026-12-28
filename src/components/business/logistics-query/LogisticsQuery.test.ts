@@ -71,7 +71,15 @@ beforeEach(() => {
     orderNo: '0001',
   }))
   vi.mocked(api.getLogisticsDictionaries).mockResolvedValue({
-    nari_logistics_task_status: [{ value: 'RUNNING', label: '执行中', tagType: 'primary' }],
+    nari_logistics_task_status: [
+      {
+        dictCode: 'nari_logistics_task_status',
+        sortNo: 1,
+        value: 'RUNNING',
+        label: '执行中',
+        tagType: 'primary',
+      },
+    ],
   })
   vi.mocked(basicApi.getBasicData).mockImplementation(async (_type, id) => ({
     id,
@@ -229,7 +237,15 @@ describe('物流查询页面本地 DOM', () => {
     expect(wrapper.text()).toContain('字典加载失败')
     expect(wrapper.findComponent(Select).props('options')).toEqual([])
     vi.mocked(api.getLogisticsDictionaries).mockResolvedValue({
-      nari_logistics_task_status: [{ value: 'RUNNING', label: '执行中', tagType: 'primary' }],
+      nari_logistics_task_status: [
+        {
+          dictCode: 'nari_logistics_task_status',
+          sortNo: 1,
+          value: 'RUNNING',
+          label: '执行中',
+          tagType: 'primary',
+        },
+      ],
     })
     await button(wrapper, '重试').trigger('click')
     await flushPromises()

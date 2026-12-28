@@ -3,6 +3,7 @@ import type { components } from '@/types/api'
 import { apiClient, type ApiResult, requireVersion, type VersionedId, unwrapResult } from './http'
 
 export type CodeRuleRequest = components['schemas']['CodeRuleRequest']
+export type CodeRuleUpdateRequest = components['schemas']['CodeRuleUpdateRequest']
 export type SysCodeRule = components['schemas']['SysCodeRule']
 export type CodePreviewResponse = components['schemas']['CodePreviewResponse']
 export type CodeRulePage = components['schemas']['PageResultSysCodeRule']
@@ -23,14 +24,14 @@ export async function createCodeRule(request: CodeRuleRequest) {
 
 export async function updateCodeRule(
   ruleId: number,
-  request: CodeRuleRequest,
+  request: Omit<CodeRuleUpdateRequest, 'version'>,
   version: number | undefined,
 ) {
   return unwrapResult(
     await apiClient.put<ApiResult<SysCodeRule>>(`/api/v1/system/code-rules/${ruleId}`, {
       ...request,
       version: requireVersion(version),
-    }),
+    } satisfies CodeRuleUpdateRequest),
   )
 }
 

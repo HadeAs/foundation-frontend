@@ -81,6 +81,7 @@ const columns: TableColumnsType = [
 function defaultForm(): RoleForm {
   return {
     roleId: undefined,
+    version: undefined,
     roleCode: '',
     roleName: '',
     status: 1,
@@ -160,7 +161,7 @@ function openEdit(record: SysRole) {
   nextTick(() => formRef.value?.clearValidate())
 }
 
-function clean(value?: string) {
+function clean(value?: string | null) {
   return value?.trim() || undefined
 }
 

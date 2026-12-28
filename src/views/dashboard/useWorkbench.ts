@@ -17,6 +17,7 @@ export function useWorkbench() {
   const connections = shallowRef<RuntimeConnectionsOverview>()
   const overview = shallowRef<DashboardOverview>()
   const directoryError = ref('')
+  const directoryDenied = ref(false)
   const connectionError = ref('')
   const overviewError = ref('')
   const directoryBusy = ref(false)
@@ -67,7 +68,10 @@ export function useWorkbench() {
         stop()
         return
       }
-      if (status === 403 && request === getWorkbenchServices) directory.value = undefined
+      if (request === getWorkbenchServices) {
+        directoryDenied.value = status === 403
+        if (directoryDenied.value) directory.value = undefined
+      }
       error.value = status === 403 ? '访问被拒绝，权限不足' : getErrorMessage(cause)
     } finally {
       if (!signal.aborted) loading.value = false
@@ -110,6 +114,7 @@ export function useWorkbench() {
       ),
       mode !== 'poll' &&
         read(signal, getWorkbenchServices, directoryBusy, directoryError, (value) => {
+          directoryDenied.value = false
           directory.value = value
         }),
     ])
@@ -159,6 +164,7 @@ export function useWorkbench() {
     serverNow,
     expired,
     directoryError,
+    directoryDenied,
     connectionError,
     overviewError,
     busy,

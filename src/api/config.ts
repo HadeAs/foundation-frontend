@@ -5,6 +5,7 @@ import { isManagedJdbcKey, MANAGED_JDBC_MESSAGE } from './jdbc-config'
 
 export type SysConfig = components['schemas']['SysConfig']
 export type ConfigRequest = components['schemas']['ConfigRequest']
+export type ConfigUpdateRequest = components['schemas']['ConfigUpdateRequest']
 export type ConfigPage = components['schemas']['PageResultSysConfig']
 
 export async function pageConfigs(
@@ -34,7 +35,7 @@ export async function createConfig(request: ConfigRequest) {
 
 export async function updateConfig(
   configId: number,
-  request: ConfigRequest,
+  request: Omit<ConfigUpdateRequest, 'version'>,
   version: number | undefined,
 ) {
   if (isManagedJdbcKey(request.configKey)) throw new ApiError(MANAGED_JDBC_MESSAGE)
@@ -42,7 +43,7 @@ export async function updateConfig(
     await apiClient.put<ApiResult<SysConfig>>(`/api/v1/system/configs/${configId}`, {
       ...request,
       version: requireVersion(version),
-    }),
+    } satisfies ConfigUpdateRequest),
   )
 }
 

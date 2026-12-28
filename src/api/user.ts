@@ -4,6 +4,7 @@ import { apiClient, type ApiResult, requireVersion, unwrapResult } from './http'
 
 export type SysUser = components['schemas']['UserResponse']
 export type UserRequest = components['schemas']['UserRequest']
+export type UserUpdateRequest = components['schemas']['UserUpdateRequest']
 export type UserPage = components['schemas']['PageResultUserResponse']
 
 export async function pageUsers(page: number, size: number, keyword?: string) {
@@ -20,14 +21,14 @@ export async function createUser(request: UserRequest) {
 
 export async function updateUser(
   userId: number,
-  request: UserRequest,
+  request: Omit<UserUpdateRequest, 'version'>,
   version: number | undefined,
 ) {
   return unwrapResult(
     await apiClient.put<ApiResult<SysUser>>(`/api/v1/system/users/${userId}`, {
       ...request,
       version: requireVersion(version),
-    }),
+    } satisfies UserUpdateRequest),
   )
 }
 

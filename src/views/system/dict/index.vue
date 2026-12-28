@@ -112,6 +112,7 @@ const itemLoading = ref(false)
 const runLatestItems = createLatestRequest(itemLoading)
 const selectedItemIds = ref<number[]>([])
 const orderDirty = ref(false)
+const savingOrder = ref(false)
 
 const typeModalOpen = ref(false)
 const typeSubmitting = ref(false)
@@ -189,6 +190,7 @@ function defaultTypeForm(): DictTypeForm {
 }
 function defaultItemForm(): DictItemForm {
   return {
+    version: undefined,
     dictCode: selectedType.value?.dictCode || '',
     itemLabel: '',
     itemValue: '',
@@ -436,7 +438,7 @@ async function removeItem(record: SysDictItem) {
   }
 }
 function moveItem(record: SysDictItem, offset: -1 | 1) {
-  if (record.dictItemId === undefined) return
+  if (savingOrder.value || record.dictItemId === undefined) return
   const next = moveDictItem(items.value, record.dictItemId, offset)
   if (next === items.value) return
   items.value = next
@@ -444,17 +446,16 @@ function moveItem(record: SysDictItem, offset: -1 | 1) {
 }
 async function persistOrder() {
   const code = selectedType.value?.dictCode
-  if (!code) return
-  const sorted = items.value.flatMap((item) =>
-    item.dictItemId === undefined ? [] : [versionedId(item.dictItemId, item.version)],
-  )
+  if (!code || !orderDirty.value || savingOrder.value) return
+  savingOrder.value = true
   try {
-    await saveDictItemOrder(code, sorted)
-    orderDirty.value = false
+    await saveDictItemOrder(code, items.value)
     message.success('字典项排序已保存')
-    await loadItems()
+    if (selectedType.value?.dictCode === code) await loadItems()
   } catch (error) {
     message.error(getErrorMessage(error))
+  } finally {
+    savingOrder.value = false
   }
 }
 function removeSelectedItems() {
@@ -702,7 +703,13 @@ loadTypes()
             <template v-if="selectedItemIds.length">
               <a-button danger @click="removeSelectedItems">批量删除</a-button>
             </template>
-            <a-button v-if="orderDirty" @click="persistOrder">保存排序</a-button>
+            <a-button
+              v-if="orderDirty"
+              :loading="savingOrder"
+              :disabled="savingOrder"
+              @click="persistOrder"
+              >保存排序</a-button
+            >
             <a-button type="primary" :disabled="!selectedType" @click="openCreateItem"
               >新增字典项</a-button
             >
@@ -739,14 +746,14 @@ loadTypes()
                 <a-button
                   type="link"
                   size="small"
-                  :disabled="index === 0"
+                  :disabled="savingOrder || index === 0"
                   @click="moveItem(record, -1)"
                   >上移</a-button
                 >
                 <a-button
                   type="link"
                   size="small"
-                  :disabled="index === items.length - 1"
+                  :disabled="savingOrder || index === items.length - 1"
                   @click="moveItem(record, 1)"
                   >下移</a-button
                 >

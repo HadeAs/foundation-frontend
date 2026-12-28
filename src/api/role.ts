@@ -4,6 +4,7 @@ import { apiClient, type ApiResult, requireVersion, unwrapResult } from './http'
 
 export type SysRole = components['schemas']['SysRole']
 export type RoleRequest = components['schemas']['RoleRequest']
+export type RoleUpdateRequest = components['schemas']['RoleUpdateRequest']
 export type RolePage = components['schemas']['PageResultSysRole']
 
 export async function pageRoles(page: number, size: number, keyword?: string) {
@@ -20,14 +21,14 @@ export async function createRole(request: RoleRequest) {
 
 export async function updateRole(
   roleId: number,
-  request: RoleRequest,
+  request: Omit<RoleUpdateRequest, 'version'>,
   version: number | undefined,
 ) {
   return unwrapResult(
     await apiClient.put<ApiResult<SysRole>>(`/api/v1/system/roles/${roleId}`, {
       ...request,
       version: requireVersion(version),
-    }),
+    } satisfies RoleUpdateRequest),
   )
 }
 

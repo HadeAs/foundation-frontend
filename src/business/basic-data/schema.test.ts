@@ -12,7 +12,7 @@ import {
 } from './schema'
 
 type ContractSchema = {
-  properties: Record<string, { description?: string; nullable?: boolean }>
+  properties: Record<string, { description?: string; type: string | string[] }>
   required?: string[]
 }
 const schemas = contract.components.schemas as unknown as Record<string, ContractSchema>
@@ -66,13 +66,14 @@ describe('基础资料字段与最新查询契约', () => {
         [...config.fields.map((field) => field.key), 'version'].sort(),
       )
       for (const field of config.fields) {
-        expect(update.properties[field.key]?.nullable === true).toBe(!field.required)
+        const fieldType = update.properties[field.key]!.type
+        expect(Array.isArray(fieldType) && fieldType.includes('null')).toBe(!field.required)
         expect(update.properties[field.key]?.description).toContain('不传保留原值')
       }
       const body = buildRequest(type, {}, undefined, true)
       for (const [key, value] of Object.entries(body)) {
         expect(value).toBeNull()
-        expect(update.properties[key]?.nullable).toBe(true)
+        expect(update.properties[key]?.type).toContain('null')
       }
       expect(body).not.toHaveProperty('version')
     })

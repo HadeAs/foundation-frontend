@@ -13,7 +13,7 @@ export type ApiResult<T> = {
   message?: string
   data?: T
   timestamp?: string
-  traceId?: string
+  traceId?: string | null
 }
 
 export type VersionedId = { id: number; version: number }
@@ -29,15 +29,16 @@ type TokenResponse = components['schemas']['TokenResponse']
 export class ApiError extends Error {
   constructor(
     message: string,
-    public readonly traceId?: string,
+    public readonly traceId?: string | null,
   ) {
     super(message)
     this.name = 'ApiError'
   }
 }
 
-export function requireVersion(version?: number) {
-  if (version === undefined) throw new ApiError('数据版本缺失，请刷新后重试')
+export function requireVersion(version?: number | null) {
+  if (version == null || !Number.isInteger(version))
+    throw new ApiError('数据版本缺失，请刷新后重试')
   return version
 }
 

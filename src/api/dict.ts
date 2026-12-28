@@ -1,9 +1,19 @@
 import type { components } from '@/types/api'
 
-import { apiClient, type ApiResult, requireVersion, type VersionedId, unwrapResult } from './http'
+import {
+  apiClient,
+  ApiError,
+  type ApiResult,
+  requireVersion,
+  type VersionedId,
+  unwrapResult,
+} from './http'
 
 export type DictTypeRequest = components['schemas']['DictTypeRequest']
+export type DictTypeUpdateRequest = components['schemas']['DictTypeUpdateRequest']
 export type DictItemRequest = components['schemas']['DictItemRequest']
+export type DictItemUpdateRequest = components['schemas']['DictItemUpdateRequest']
+type DictItemSortRequest = components['schemas']['DictItemSortRequest']
 export type SysDictType = components['schemas']['SysDictType']
 export type SysDictItem = components['schemas']['SysDictItem']
 export type DictDisableImpact = components['schemas']['DictDisableImpactResponse']
@@ -45,14 +55,14 @@ export async function createDictType(request: DictTypeRequest) {
 
 export async function updateDictType(
   dictTypeId: number,
-  request: DictTypeRequest,
+  request: Omit<DictTypeUpdateRequest, 'version'>,
   version: number | undefined,
 ) {
   const result = unwrapResult(
     await apiClient.put<ApiResult<SysDictType>>(`/api/v1/system/dicts/types/${dictTypeId}`, {
       ...request,
       version: requireVersion(version),
-    }),
+    } satisfies DictTypeUpdateRequest),
   )
   clearDictItemCache()
   return result
@@ -121,14 +131,14 @@ export async function createDictItem(request: DictItemRequest) {
 
 export async function updateDictItem(
   dictItemId: number,
-  request: DictItemRequest,
+  request: Omit<DictItemUpdateRequest, 'version'>,
   version: number | undefined,
 ) {
   const result = unwrapResult(
     await apiClient.put<ApiResult<SysDictItem>>(`/api/v1/system/dicts/items/${dictItemId}`, {
       ...request,
       version: requireVersion(version),
-    }),
+    } satisfies DictItemUpdateRequest),
   )
   clearDictItemCache()
   return result
@@ -142,8 +152,18 @@ export async function deleteDictItem(dictItemId: number, version: number | undef
   return result
 }
 
-export async function saveDictItemOrder(dictCode: string, items: VersionedId[]) {
-  const result = await apiClient.post('/api/v1/system/dicts/items/sort', { dictCode, items })
+export async function saveDictItemOrder(dictCode: string, items: DictItemSortRequest['items']) {
+  if (!items.length) throw new ApiError('没有可保存的字典项')
+  const body: DictItemSortRequest = {
+    dictCode,
+    items: items.map(({ dictItemId, sortNo, version }) => {
+      if (!Number.isInteger(dictItemId) || !Number.isInteger(sortNo)) {
+        throw new ApiError('字典项编号或排序无效，请刷新后重试')
+      }
+      return { dictItemId, sortNo, version: requireVersion(version) }
+    }),
+  }
+  const result = await apiClient.post('/api/v1/system/dicts/items/sort', body)
   clearDictItemCache(dictCode)
   return result
 }

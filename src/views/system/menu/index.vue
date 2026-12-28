@@ -70,6 +70,7 @@ const columns: TableColumnsType = [
 function defaultForm(parentId?: number): MenuForm {
   return {
     menuId: undefined,
+    version: undefined,
     parentId,
     menuName: '',
     menuType: 'MENU',

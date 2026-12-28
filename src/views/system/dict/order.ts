@@ -1,6 +1,10 @@
 import type { SysDictItem } from '@/api/dict'
 
-export function moveDictItem(items: SysDictItem[], dictItemId: number, offset: -1 | 1) {
+export function moveDictItem<T extends Pick<SysDictItem, 'dictItemId' | 'sortNo'>>(
+  items: T[],
+  dictItemId: number,
+  offset: -1 | 1,
+) {
   const index = items.findIndex((item) => item.dictItemId === dictItemId)
   const target = index + offset
   if (index < 0 || target < 0 || target >= items.length) return items

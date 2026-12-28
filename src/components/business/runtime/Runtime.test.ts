@@ -56,7 +56,15 @@ beforeEach(() => {
     total: 45,
   })
   vi.mocked(runtimeApi.getRuntimeDictionaries).mockResolvedValue({
-    nari_vehicle_binding_status: [{ value: 'ACTIVE', label: '有效', tagType: 'success' }],
+    nari_vehicle_binding_status: [
+      {
+        dictCode: 'nari_vehicle_binding_status',
+        sortNo: 1,
+        value: 'ACTIVE',
+        label: '有效',
+        tagType: 'success',
+      },
+    ],
   })
   vi.mocked(basicApi.getBasicData).mockImplementation(async (_type, id) => ({
     id,
@@ -157,7 +165,15 @@ describe('运行页面本地 DOM', () => {
     expect(wrapper.text()).toContain('ACTIVE')
     expect(wrapper.findAllComponents(Select)[0]!.props('options')).toEqual([])
     vi.mocked(runtimeApi.getRuntimeDictionaries).mockResolvedValue({
-      nari_vehicle_binding_status: [{ value: 'ACTIVE', label: '有效', tagType: 'success' }],
+      nari_vehicle_binding_status: [
+        {
+          dictCode: 'nari_vehicle_binding_status',
+          sortNo: 1,
+          value: 'ACTIVE',
+          label: '有效',
+          tagType: 'success',
+        },
+      ],
     })
     await button(wrapper, '重试').trigger('click')
     await flushPromises()

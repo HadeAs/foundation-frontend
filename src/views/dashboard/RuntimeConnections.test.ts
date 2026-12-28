@@ -12,6 +12,7 @@ import {
   type RuntimeConnectionsOverview,
 } from '@/api/dashboard'
 import { useAuthStore } from '@/stores/auth'
+import { menuFixture, sessionFixture } from '@/test/session-fixtures'
 import Workbench from './index.vue'
 import { connectionState, connectionStates } from './runtime-connections'
 import { displayAddress, managementLinks } from './management-links'
@@ -37,6 +38,8 @@ function item(overrides: Partial<RuntimeConnection> = {}): RuntimeConnection {
     staleAfterSeconds: 30,
     durationMillis: 0,
     consecutiveFailures: 0,
+    lastCommunicationAt: null,
+    lastCommunicationStatus: null,
     ...overrides,
   }
 }
@@ -158,6 +161,66 @@ describe('运行连接状态', () => {
     }
   })
 
+  it('首次目录路由缺失仍保留运维卡片和真实连接，刷新恢复后只启用匹配的入口', async () => {
+    const portainer = 'https://ops.example:9443/'
+    vi.mocked(getWorkbenchServices)
+      .mockRejectedValueOnce({
+        isAxiosError: true,
+        response: {
+          status: 404,
+          data: {
+            message: 'No static resource api/v1/business/nari-logistics/workbench/services',
+            traceId: 'trace-1',
+          },
+        },
+      })
+      .mockResolvedValueOnce({
+        services: [],
+        links: { portainer, edgeService: 'https://edge.example/' },
+      })
+    const wrapper = render()
+    useAuthStore().user = sessionFixture([menuFixture({ externalUrl: portainer })])
+    await flushPromises()
+    const panel = wrapper.get('[aria-label="运维快捷入口"]')
+    expect(panel.text()).toContain('Portainer')
+    expect(panel.text()).toContain('EdgeService')
+    expect(panel.text()).toContain('服务目录暂不可用')
+    expect(panel.find('a').exists()).toBe(false)
+    expect(wrapper.get('[role="alert"]').text()).toContain('trace-1')
+    expect(wrapper.get('tbody .status').text()).toBe('正常')
+    await wrapper.get('.overview button').trigger('click')
+    await flushPromises()
+    expect(panel.get('a').attributes('href')).toBe(portainer)
+    expect(panel.text()).not.toContain('EdgeService')
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('入口未配置、账号没有匹配外链和目录拒绝访问时分别说明，不泄露站点地址', async () => {
+    vi.mocked(getWorkbenchServices)
+      .mockResolvedValueOnce({ services: [] })
+      .mockResolvedValueOnce({
+        services: [],
+        links: { portainer: 'https://ops.example/', edgeService: 'https://edge.example/' },
+      })
+      .mockRejectedValueOnce({ isAxiosError: true, response: { status: 403 } })
+    const wrapper = render()
+    await flushPromises()
+    const panel = wrapper.get('.shortcuts')
+    expect(panel.text()).toContain('未配置')
+    expect(panel.find('a').exists()).toBe(false)
+    await wrapper.get('.overview button').trigger('click')
+    await flushPromises()
+    expect(panel.text()).toContain('当前账号没有匹配的运维菜单')
+    expect(panel.html()).not.toContain('example')
+    expect(panel.text()).not.toContain('Portainer')
+    await wrapper.get('.overview button').trigger('click')
+    await flushPromises()
+    expect(panel.text()).toContain('无权读取服务目录')
+    expect(panel.find('a').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('按可见 PC 菜单校验双方管理首页，断网不清除已授权入口', async () => {
     const links = {
       portainer: 'https://ops.example:9443/',
@@ -183,11 +246,12 @@ describe('运行连接状态', () => {
     const wrapper = render()
     await flushPromises()
     expect(wrapper.find('a').exists()).toBe(false)
-    const menu = { menuId: 1, menuType: 'MENU', status: 1, externalUrl: 'https://ops.example:9443' }
+    const menu = menuFixture({ externalUrl: 'https://ops.example:9443' })
     const auth = useAuthStore()
-    auth.user = {
-      menus: [menu, { ...menu, menuId: 2, externalUrl: links.edgeService, visible: false }],
-    }
+    auth.user = sessionFixture([
+      menu,
+      { ...menu, menuId: 2, externalUrl: links.edgeService, visible: false },
+    ])
     await flushPromises()
     expect(wrapper.findAll('a')).toHaveLength(1)
     expect(wrapper.get('a').attributes()).toMatchObject({
@@ -197,7 +261,7 @@ describe('运行连接状态', () => {
     })
     await wrapper.get('tbody button').trigger('click')
     expect(wrapper.find('.dialog a').exists()).toBe(false)
-    auth.user = { menus: [menu, { ...menu, menuId: 2, externalUrl: links.edgeService }] }
+    auth.user = sessionFixture([menu, { ...menu, menuId: 2, externalUrl: links.edgeService }])
     await flushPromises()
     expect(wrapper.get('.dialog').text()).toContain('查看客户端列表')
     expect(wrapper.get('.dialog').text()).toContain('通信结果失败')
@@ -223,7 +287,7 @@ describe('运行连接状态', () => {
   })
 
   it('拒绝非管理首页、携带凭证的链接和其他终端的菜单', () => {
-    const base = { menuType: 'MENU', status: 1 }
+    const base = menuFixture()
     for (const url of [
       'javascript:alert(1)',
       '//fake',
@@ -332,7 +396,7 @@ describe('运行连接状态', () => {
       snapshot([
         item({ id: 'nari.sap.warehouse', group: 'INTEGRATION', name: 'SAP', message: 'TCP 可达' }),
         item({ id: undefined, group: 'INTEGRATION', name: '外部连接' }),
-        { name: '待识别连接' },
+        item({ id: undefined, group: undefined, status: undefined, name: '待识别连接' }),
       ]),
     )
     const wrapper = render()

@@ -10,7 +10,7 @@ export const connectionStates = {
   UNCONFIGURED: { label: '未配置', color: 'idle', rank: 5 },
 } as const
 
-export function time(value?: string, short = false) {
+export function time(value?: string | null, short = false) {
   if (!value || !Number.isFinite(Date.parse(value))) return '—'
   return formatDateTime(value).slice(short ? 11 : 0)
 }

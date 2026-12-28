@@ -61,7 +61,8 @@ type AsyncTaskForm = {
   remark?: string
 }
 
-const fallbackStatusItems: DictItemResponse[] = [
+type StatusOption = Pick<DictItemResponse, 'label' | 'value' | 'tagType'>
+const fallbackStatusItems: StatusOption[] = [
   { label: '等待', value: 'PENDING', tagType: 'info' },
   { label: '运行中', value: 'RUNNING', tagType: 'warning' },
   { label: '成功', value: 'SUCCESS', tagType: 'success' },
@@ -97,7 +98,7 @@ const records = ref<SysAsyncTask[]>([])
 const loading = ref(false)
 const runLatestLoad = createLatestRequest(loading)
 const { currentPage, pageSize, total, pagination, handleTableChange } = useTablePagination(load)
-const statusItems = ref<DictItemResponse[]>(fallbackStatusItems)
+const statusItems = ref<StatusOption[]>(fallbackStatusItems)
 
 const createOpen = ref(false)
 const submitting = ref(false)

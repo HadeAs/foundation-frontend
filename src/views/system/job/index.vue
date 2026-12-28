@@ -22,7 +22,7 @@ import {
   type TableProps,
 } from 'ant-design-vue'
 import type { Dayjs } from 'dayjs'
-import { computed, nextTick, reactive, ref, watch } from 'vue'
+import { computed, nextTick, reactive, ref, watchEffect } from 'vue'
 
 import {
   batchDeleteJobs,
@@ -59,12 +59,12 @@ type JobForm = {
   logSummarySeconds?: number
   jobType?: string
   jobData?: string
-  concurrencyPolicy: string
+  concurrencyPolicy: JobRequest['concurrencyPolicy']
   timeoutSeconds: number
   maxRetries: number
   retryIntervalSeconds: number
   idempotencyKeyExpression?: string
-  failureStrategy: string
+  failureStrategy: JobRequest['failureStrategy']
   paramsSchemaJson?: string
   status: number
   remark?: string
@@ -78,14 +78,6 @@ const sourceOptions = [
   { label: '基座内置', value: 'FOUNDATION' },
   { label: '向导生成', value: 'GENERATOR' },
   { label: '手工创建', value: 'MANUAL' },
-]
-const concurrencyOptions = [
-  { label: '禁止并发', value: 'FORBID' },
-  { label: '允许并发', value: 'ALLOW' },
-]
-const failureOptions = [
-  { label: '失败并记录', value: 'FAIL_AND_RECORD' },
-  { label: '重试后失败', value: 'RETRY_THEN_FAIL' },
 ]
 const cronOptions = [
   { label: '每分钟', value: '0 * * * * ?' },
@@ -127,6 +119,7 @@ const modalOpen = ref(false)
 const submitting = ref(false)
 const editingJob = ref<SysJob>()
 const formRef = ref<FormInstance>()
+const advancedFields = ref<HTMLDetailsElement>()
 const handlers = ref<JobHandlerOption[]>([])
 const handlerLoading = ref(false)
 const cronPreset = ref<string>()
@@ -207,8 +200,22 @@ const logPolicyOptions = computed(() => [
   { label: '全量日志', value: 'ALL', disabled: subSecondInterval.value },
   { label: '汇总日志', value: 'SUMMARY' },
 ])
-watch([subSecondInterval, () => form.logPolicy], ([required]) => {
-  if (required && form.logPolicy === 'ALL') form.logPolicy = 'SUMMARY'
+const concurrencyOptions = computed(() => [
+  { label: '禁止并发', value: 'FORBID' },
+  { label: '允许并发', value: 'ALLOW', disabled: subSecondInterval.value },
+])
+const failureOptions = computed(() => [
+  { label: '失败并记录', value: 'FAIL_AND_RECORD', disabled: form.maxRetries > 0 },
+  { label: '重试后失败', value: 'RETRY_THEN_FAIL' },
+])
+watchEffect(() => {
+  if (subSecondInterval.value) {
+    if (form.logPolicy === 'ALL') form.logPolicy = 'SUMMARY'
+    if (form.concurrencyPolicy === 'ALLOW') form.concurrencyPolicy = 'FORBID'
+    if (form.maxRetries !== 0) form.maxRetries = 0
+  } else if (form.maxRetries > 0 && form.failureStrategy === 'FAIL_AND_RECORD') {
+    form.failureStrategy = 'RETRY_THEN_FAIL'
+  }
 })
 const { requestClose: requestFormClose } = useUnsavedChanges(form, modalOpen)
 const modalTitle = computed(() => (editingJob.value ? '编辑定时任务' : '新增定时任务'))
@@ -230,7 +237,7 @@ const rowSelection = computed<TableProps<SysJob>['rowSelection']>(() => ({
   getCheckboxProps: (record) => ({ disabled: record.protectedFlag === true }),
 }))
 const rules = computed<FormProps['rules']>(() => ({
-  jobName: [{ required: true, message: '请输入任务名称', trigger: 'blur' }],
+  jobName: [{ required: true, whitespace: true, message: '请输入任务名称', trigger: 'blur' }],
   scheduleType: [
     { required: true, type: 'enum', enum: ['CRON', 'INTERVAL'], message: '请选择有效的调度方式' },
   ],
@@ -266,6 +273,34 @@ const rules = computed<FormProps['rules']>(() => ({
       min: 10,
       max: 3600,
       message: '请输入 10～3600 的整数秒数',
+    },
+  ],
+  concurrencyPolicy: [
+    {
+      required: true,
+      type: 'enum',
+      enum: subSecondInterval.value ? ['FORBID'] : ['FORBID', 'ALLOW'],
+      message: '请选择有效的并发策略',
+    },
+  ],
+  timeoutSeconds: [
+    { required: true, type: 'integer', min: 1, max: 86400, message: '请输入 1～86400 的整数秒数' },
+  ],
+  maxRetries: [
+    {
+      required: true,
+      type: 'integer',
+      min: 0,
+      max: subSecondInterval.value ? 0 : 10,
+      message: subSecondInterval.value ? '不足 1 秒的任务不能重试' : '请输入 0～10 的整数次数',
+    },
+  ],
+  failureStrategy: [
+    {
+      required: true,
+      type: 'enum',
+      enum: form.maxRetries > 0 ? ['RETRY_THEN_FAIL'] : ['FAIL_AND_RECORD', 'RETRY_THEN_FAIL'],
+      message: '请选择有效的失败策略',
     },
   ],
   jobData: [{ max: 4000, message: '任务参数不能超过 4000 个字符', trigger: 'blur' }],
@@ -391,20 +426,20 @@ function openEdit(record: SysJob) {
     jobScope: record.jobScope || 'BUSINESS',
     scheduleType: record.scheduleType ?? 'CRON',
     cronExpression: record.cronExpression || '',
-    intervalMillis: record.intervalMillis,
+    intervalMillis: record.intervalMillis ?? undefined,
     logPolicy: record.logPolicy ?? 'ALL',
     logSummarySeconds: record.logSummarySeconds ?? 60,
     jobType: record.jobType,
-    jobData: record.jobData,
+    jobData: record.jobData ?? undefined,
     concurrencyPolicy: record.concurrencyPolicy || 'FORBID',
     timeoutSeconds: record.timeoutSeconds ?? 300,
     maxRetries: record.maxRetries ?? 0,
     retryIntervalSeconds: record.retryIntervalSeconds ?? 60,
-    idempotencyKeyExpression: record.idempotencyKeyExpression,
+    idempotencyKeyExpression: record.idempotencyKeyExpression ?? undefined,
     failureStrategy: record.failureStrategy || 'FAIL_AND_RECORD',
-    paramsSchemaJson: record.paramsSchemaJson,
+    paramsSchemaJson: record.paramsSchemaJson ?? undefined,
     status: record.status === 0 ? 0 : 1,
-    remark: record.remark,
+    remark: record.remark ?? undefined,
   })
   syncCronPreset()
   modalOpen.value = true
@@ -418,6 +453,9 @@ async function submit() {
   try {
     await formRef.value?.validate()
   } catch {
+    await nextTick()
+    if (advancedFields.value?.querySelector('.ant-form-item-has-error'))
+      advancedFields.value.open = true
     submitting.value = false
     return
   }
@@ -793,7 +831,9 @@ load()
             :class="{ 'full-field': form.logPolicy !== 'SUMMARY' }"
             label="日志策略"
             name="logPolicy"
-            :extra="subSecondInterval ? '不足 1 秒的任务必须使用汇总日志' : undefined"
+            :extra="
+              subSecondInterval ? '不足 1 秒的任务必须使用汇总日志、禁止并发且不重试' : undefined
+            "
           >
             <a-select v-model:value="form.logPolicy" :options="logPolicyOptions" />
           </a-form-item>
@@ -832,14 +872,25 @@ load()
             />
           </a-form-item>
 
-          <details class="advanced-fields full-field">
+          <details ref="advancedFields" class="advanced-fields full-field">
             <summary>高级执行策略</summary>
             <div class="advanced-grid">
               <a-form-item label="超时时间（秒）" name="timeoutSeconds">
-                <a-input-number v-model:value="form.timeoutSeconds" :min="1" :precision="0" />
+                <a-input-number
+                  v-model:value="form.timeoutSeconds"
+                  :min="1"
+                  :max="86400"
+                  :precision="0"
+                />
               </a-form-item>
               <a-form-item label="最大重试次数" name="maxRetries">
-                <a-input-number v-model:value="form.maxRetries" :min="0" :precision="0" />
+                <a-input-number
+                  v-model:value="form.maxRetries"
+                  :min="0"
+                  :max="10"
+                  :precision="0"
+                  :disabled="submitting || subSecondInterval"
+                />
               </a-form-item>
               <a-form-item label="重试间隔（秒）" name="retryIntervalSeconds">
                 <a-input-number v-model:value="form.retryIntervalSeconds" :min="0" :precision="0" />

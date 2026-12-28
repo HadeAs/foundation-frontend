@@ -3,6 +3,7 @@ import type { components } from '@/types/api'
 import { apiClient, type ApiResult, requireVersion, type VersionedId, unwrapResult } from './http'
 
 export type JobRequest = components['schemas']['JobRequest']
+export type JobUpdateRequest = components['schemas']['JobUpdateRequest']
 export type SysJob = components['schemas']['SysJob']
 export type SysJobLog = components['schemas']['SysJobLog']
 export type JobHandlerOption = components['schemas']['JobHandlerOption']
@@ -33,12 +34,16 @@ export async function createJob(request: JobRequest) {
   return unwrapResult(await apiClient.post<ApiResult<SysJob>>('/api/v1/system/jobs', request))
 }
 
-export async function updateJob(jobId: number, request: JobRequest, version: number | undefined) {
+export async function updateJob(
+  jobId: number,
+  request: Omit<JobUpdateRequest, 'version'>,
+  version: number | undefined,
+) {
   return unwrapResult(
     await apiClient.put<ApiResult<SysJob>>(`/api/v1/system/jobs/${jobId}`, {
       ...request,
       version: requireVersion(version),
-    }),
+    } satisfies JobUpdateRequest),
   )
 }
 

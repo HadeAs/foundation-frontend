@@ -8,15 +8,31 @@ import {
 } from './tree'
 
 describe('department tree helpers', () => {
+  const defaults = {
+    parentId: 0,
+    ancestors: '0',
+    status: 1,
+    version: 1,
+    children: [],
+    leader: null,
+    email: null,
+    phone: null,
+    remark: null,
+    createdTime: null,
+    updatedTime: null,
+  }
   const tree = normalizeDeptTree([
     {
+      ...defaults,
       deptId: 1,
       deptCode: 'HQ',
       deptName: '总部',
       sortNo: 2,
-      children: [{ deptId: 2, parentId: 1, deptCode: 'IT', deptName: '信息部', sortNo: 1 }],
+      children: [
+        { ...defaults, deptId: 2, parentId: 1, deptCode: 'IT', deptName: '信息部', sortNo: 1 },
+      ],
     },
-    { deptId: 3, deptCode: 'FACTORY', deptName: '工厂', sortNo: 1 },
+    { ...defaults, deptId: 3, deptCode: 'FACTORY', deptName: '工厂', sortNo: 1 },
   ])
 
   it('sorts the tree and excludes the edited branch from parent options', () => {

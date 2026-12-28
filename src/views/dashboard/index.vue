@@ -6,7 +6,7 @@ import { computed } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import RuntimeConnections from './RuntimeConnections.vue'
 import SystemAlerts from './SystemAlerts.vue'
-import { managementLinks } from './management-links'
+import { managementLinks, unconfiguredSites } from './management-links'
 import { buildRows, connectionSummary, time } from './runtime-connections'
 import { useWorkbench } from './useWorkbench'
 
@@ -20,6 +20,7 @@ const {
   serverNow,
   expired,
   directoryError,
+  directoryDenied,
   connectionError,
   overviewError,
   busy,
@@ -28,6 +29,11 @@ const {
 } = useWorkbench()
 
 const links = computed(() => managementLinks(directory.value?.links, auth.user?.menus ?? []))
+const missingSites = computed(() => unconfiguredSites(directory.value?.links))
+const unavailableReason = computed(() => {
+  if (directory.value) return '管理地址未配置'
+  return directoryError.value ? '服务目录暂不可用' : '正在读取服务目录'
+})
 const rows = computed(() =>
   buildRows(
     directoryError.value ? undefined : directory.value,
@@ -69,25 +75,36 @@ const summary = computed(() => {
           :connection-error="connectionError"
           :directory-error="directoryError"
         />
-        <aside :class="{ 'with-links': links.length }">
+        <aside>
           <SystemAlerts class="card" :overview="overview" :error="overviewError" />
-          <section v-if="links.length" class="card shortcuts" aria-label="运维快捷入口">
+          <section class="card shortcuts" aria-label="运维快捷入口">
             <h2>运维快捷入口</h2>
-            <a
-              v-for="link in links"
-              :key="link.key"
-              :href="link.href"
-              target="_blank"
-              rel="noopener noreferrer"
-              :class="link.key"
-            >
-              <CloudServerOutlined v-if="link.key === 'portainer'" /><ApiOutlined v-else />
-              <span
-                ><strong>{{ link.name }}</strong
-                ><small>{{ link.description }}</small></span
+            <p v-if="directoryDenied">当前账号无权读取服务目录</p>
+            <p v-else-if="!links.length && !missingSites.length">当前账号没有匹配的运维菜单</p>
+            <template v-else>
+              <a
+                v-for="link in links"
+                :key="link.key"
+                :href="link.href"
+                target="_blank"
+                rel="noopener noreferrer"
+                :class="link.key"
               >
-              <span class="external" aria-hidden="true">↗</span>
-            </a>
+                <CloudServerOutlined v-if="link.key === 'portainer'" /><ApiOutlined v-else />
+                <span
+                  ><strong>{{ link.name }}</strong
+                  ><small>{{ link.description }}</small></span
+                >
+                <span class="external" aria-hidden="true">↗</span>
+              </a>
+              <div v-for="site in missingSites" :key="site.key" class="unavailable">
+                <CloudServerOutlined v-if="site.key === 'portainer'" /><ApiOutlined v-else />
+                <span
+                  ><strong>{{ site.name }}</strong
+                  ><small>{{ unavailableReason }}</small></span
+                >
+              </div>
+            </template>
           </section>
         </aside>
       </div>
@@ -120,7 +137,8 @@ const summary = computed(() => {
 }
 .overview,
 .overview > div,
-.shortcuts a {
+.shortcuts a,
+.unavailable {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -167,7 +185,7 @@ aside {
 .layout {
   grid-template-columns: minmax(0, 1.95fr) minmax(326px, 1fr);
 }
-aside.with-links {
+aside {
   grid-template-rows: minmax(0, 1fr) auto;
 }
 .card {
@@ -213,7 +231,8 @@ aside.with-links {
 .workbench :deep(.status.idle) {
   color: var(--secondary);
 }
-.shortcuts a {
+.shortcuts a,
+.unavailable {
   margin-top: 10px;
   padding: 11px;
   border: 1px solid var(--shell-border);
@@ -233,6 +252,15 @@ aside.with-links {
 }
 .edgeService .anticon {
   color: #5088c3;
+}
+.shortcuts p {
+  margin: 12px 0 0;
+  font-size: 14px;
+  color: var(--secondary);
+}
+.shortcuts .unavailable,
+.unavailable .anticon {
+  color: var(--secondary);
 }
 .shortcuts strong {
   font-size: 15px;
@@ -261,7 +289,8 @@ aside.with-links {
   .workbench :deep(h2) {
     font-size: 16px;
   }
-  .shortcuts a {
+  .shortcuts a,
+  .unavailable {
     padding: 6px 10px;
     margin-top: 7px;
   }

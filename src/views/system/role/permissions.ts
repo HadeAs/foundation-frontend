@@ -1,6 +1,9 @@
 import type { SysMenu } from '@/api/menu'
 
-export function includeAncestorMenuIds(menus: SysMenu[], selectedIds: number[]) {
+export function includeAncestorMenuIds(
+  menus: Pick<SysMenu, 'menuId' | 'parentId'>[],
+  selectedIds: number[],
+) {
   const menuById = new Map(
     menus.flatMap((menu) => (menu.menuId === undefined ? [] : [[menu.menuId, menu] as const])),
   )

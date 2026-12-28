@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as authApi from '@/api/auth'
 import * as menuApi from '@/api/menu'
 import { readStoredSession } from '@/auth/session'
+import { menuFixture, sessionFixture } from '@/test/session-fixtures'
 
 import { useAuthStore } from './auth'
 import { useTabsStore } from './tabs'
@@ -21,9 +22,9 @@ describe('auth store', () => {
   it('uses menus returned by the login endpoint', async () => {
     vi.mocked(authApi.login).mockResolvedValue({
       token: 'signed-token',
-      userId: 1,
-      username: 'admin',
-      menus: [{ menuId: 99, menuName: '登录响应菜单' }],
+      expiresAt: '2026-12-28T09:00:00Z',
+      refreshExpiresAt: '2026-12-28T10:00:00Z',
+      ...sessionFixture([menuFixture({ menuId: 99, menuName: '登录响应菜单' })]),
     })
 
     const auth = useAuthStore()
@@ -35,11 +36,9 @@ describe('auth store', () => {
   })
 
   it('uses menus returned by the session endpoint when restoring', async () => {
-    vi.mocked(authApi.getCurrentSession).mockResolvedValue({
-      userId: 1,
-      username: 'admin',
-      menus: [{ menuId: 7, menuName: '系统参数', menuType: 'MENU', path: 'config' }],
-    })
+    vi.mocked(authApi.getCurrentSession).mockResolvedValue(
+      sessionFixture([menuFixture({ menuId: 7, menuName: '系统参数', path: 'config' })]),
+    )
 
     const auth = useAuthStore()
     auth.token = 'signed-token'

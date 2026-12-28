@@ -4,6 +4,7 @@ import { apiClient, type ApiResult, requireVersion, unwrapResult } from './http'
 
 export type SysMenu = components['schemas']['SysMenu']
 export type MenuRequest = components['schemas']['MenuRequest']
+export type MenuUpdateRequest = components['schemas']['MenuUpdateRequest']
 
 export async function listMenus(keyword?: string) {
   return unwrapResult(
@@ -19,14 +20,14 @@ export async function createMenu(request: MenuRequest) {
 
 export async function updateMenu(
   menuId: number,
-  request: MenuRequest,
+  request: Omit<MenuUpdateRequest, 'version'>,
   version: number | undefined,
 ) {
   return unwrapResult(
     await apiClient.put<ApiResult<SysMenu>>(`/api/v1/system/menus/${menuId}`, {
       ...request,
       version: requireVersion(version),
-    }),
+    } satisfies MenuUpdateRequest),
   )
 }
 

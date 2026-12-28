@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { menuFixture } from '@/test/session-fixtures'
 
 import {
   buildMenuTree,
@@ -13,6 +14,7 @@ import {
 
 const menus: SysMenu[] = [
   {
+    ...menuFixture(),
     menuId: 1,
     menuName: '系统管理',
     menuType: 'DIR',
@@ -22,6 +24,7 @@ const menus: SysMenu[] = [
     sortNo: 10,
   },
   {
+    ...menuFixture(),
     menuId: 2,
     parentId: 1,
     menuName: '用户管理',
@@ -42,12 +45,15 @@ describe('dynamic routes', () => {
   it('keeps hidden and disabled records for menu management', () => {
     const records: SysMenu[] = [
       ...menus,
-      { menuId: 3, menuName: '停用菜单', menuType: 'MENU', status: 0, visible: false },
+      menuFixture({ menuId: 3, menuName: '停用菜单', status: 0, visible: false }),
     ]
     expect(buildMenuTree(records, false, false)).toHaveLength(2)
   })
 
   it('normalizes safe paths and rejects external paths', () => {
+    expect(normalizeRoutePath(null)).toBeNull()
+    expect(normalizeComponentPath(null)).toBeNull()
+    expect(normalizeExternalUrl(null)).toBeNull()
     expect(normalizeRoutePath('dashboard')).toBe('/dashboard')
     expect(normalizeRoutePath('/')).toBe('/dashboard')
     expect(normalizeRoutePath('https://example.com')).toBeNull()
@@ -98,6 +104,7 @@ describe('dynamic routes', () => {
     ]
     const routes = createMenuRoutes(
       pages.map((page, index) => ({
+        ...menuFixture(),
         menuId: 100 + index,
         menuName: page,
         menuType: 'MENU',
@@ -118,6 +125,7 @@ describe('dynamic routes', () => {
   it('loads the platform long-token page from manually configured menu data', async () => {
     const routes = createMenuRoutes([
       {
+        ...menuFixture(),
         menuId: 900,
         menuName: '长期 Token',
         menuType: 'MENU',
@@ -135,6 +143,7 @@ describe('dynamic routes', () => {
   it('normalizes the backend root dashboard route', () => {
     const [route] = createMenuRoutes([
       {
+        ...menuFixture(),
         menuId: 1,
         menuName: '运行总览',
         menuType: 'MENU',
@@ -151,6 +160,7 @@ describe('dynamic routes', () => {
   it('registers external menus as internal routes and filters non-PC menus', () => {
     const [externalRoute] = createMenuRoutes([
       {
+        ...menuFixture(),
         menuId: 8,
         menuName: '文档',
         menuType: 'MENU',
@@ -164,6 +174,7 @@ describe('dynamic routes', () => {
     expect(
       createMenuRoutes([
         {
+          ...menuFixture(),
           menuId: 9,
           menuName: '移动端',
           menuType: 'MENU',

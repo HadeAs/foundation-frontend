@@ -10,6 +10,24 @@ import {
 
 afterEach(() => vi.restoreAllMocks())
 
+it('服务目录兼容空 traceId，保留管理站点配置并拒绝缺失或重复标识', async () => {
+  const links = { portainer: 'https://ops.example/', edgeService: 'http://edge.example/' }
+  const get = vi.spyOn(apiClient, 'get')
+  const services = [
+    { key: 'mqtt', connectionId: 'nari.mqtt', linkKey: 'edgeService' },
+    { key: 'standard' },
+  ]
+  get.mockResolvedValueOnce({ data: { code: 0, data: { links, services }, traceId: null } })
+  await expect(getWorkbenchServices()).resolves.toEqual({ links, services })
+  for (const invalid of [undefined, [{}], [{ key: ' ' }], [{ key: 'a' }, { key: 'a' }]]) {
+    get.mockResolvedValueOnce({ data: { code: 0, data: { services: invalid }, traceId: 'trace' } })
+    await expect(getWorkbenchServices()).rejects.toMatchObject({
+      message: '服务目录格式无效',
+      traceId: 'trace',
+    })
+  }
+})
+
 it('读取同源连接缓存，透传取消信号，接受空 traceId', async () => {
   const data = { generatedAt: '2026-11-16T08:00:00Z', refreshAfterSeconds: 15, items: [] }
   const get = vi

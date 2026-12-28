@@ -4,6 +4,7 @@ import { apiClient, type ApiResult, requireVersion, unwrapResult } from './http'
 
 export type SysDept = components['schemas']['SysDept']
 export type DeptRequest = components['schemas']['DeptRequest']
+export type DeptUpdateRequest = components['schemas']['DeptUpdateRequest']
 
 export async function listDeptTree(keyword?: string) {
   return unwrapResult(
@@ -23,14 +24,14 @@ export async function createDept(request: DeptRequest) {
 
 export async function updateDept(
   deptId: number,
-  request: DeptRequest,
+  request: Omit<DeptUpdateRequest, 'version'>,
   version: number | undefined,
 ) {
   return unwrapResult(
     await apiClient.put<ApiResult<SysDept>>(`/api/v1/system/depts/${deptId}`, {
       ...request,
       version: requireVersion(version),
-    }),
+    } satisfies DeptUpdateRequest),
   )
 }
 

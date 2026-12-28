@@ -14,7 +14,7 @@ const defaultIconName = 'AppstoreOutlined'
 
 export const menuIconNames = Object.keys(iconLoaders).sort()
 
-export function resolveMenuIcon(name?: string) {
+export function resolveMenuIcon(name?: string | null) {
   const iconName = name && iconLoaders[name] ? name : defaultIconName
   const cachedIcon = iconCache.get(iconName)
   if (cachedIcon) return cachedIcon

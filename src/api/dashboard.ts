@@ -1,4 +1,5 @@
 import type { components } from '@/types/api'
+import type { components as BusinessComponents } from '@/types/business-api'
 
 import { apiClient, ApiError, type ApiResult } from './http'
 
@@ -6,21 +7,12 @@ export type DashboardOverview = components['schemas']['DashboardOverview']
 export type RuntimeConnection = components['schemas']['RuntimeConnectionStatus']
 export type RuntimeConnectionsOverview = components['schemas']['RuntimeConnectionsOverview']
 
-// 2026-12-25 PC 对接说明 §2；当前仓库 OpenAPI 尚未收录服务目录。
-export type ManagementSite = 'portainer' | 'edgeService'
-export interface WorkbenchService {
-  key: string
-  connectionId?: string
-  name?: string
-  address?: string
-  protocol?: string
-  purpose?: string
-  verification?: string
-  linkKey?: ManagementSite
-}
-export interface WorkbenchDirectory {
+type DirectoryResponse = BusinessComponents['schemas']['WorkbenchDirectory']
+export type ManagementSite = keyof BusinessComponents['schemas']['WorkbenchLinks']
+// 目录通过运行时校验后才交给表格；每行必须有稳定且唯一的 key。
+export type WorkbenchService = BusinessComponents['schemas']['WorkbenchService'] & { key: string }
+export type WorkbenchDirectory = Omit<DirectoryResponse, 'services'> & {
   services: WorkbenchService[]
-  links?: Partial<Record<ManagementSite, string>>
 }
 
 function readData<T>(result: ApiResult<T>, valid: (data: T) => boolean, fallback: string): T {
@@ -52,24 +44,25 @@ export async function getRuntimeConnections(signal?: AbortSignal) {
   )
 }
 
-export async function getWorkbenchServices(signal?: AbortSignal) {
-  const { data } = await apiClient.get<ApiResult<WorkbenchDirectory>>(
-    '/api/v1/business/nari-logistics/workbench/services',
-    readOptions(signal),
-  )
-  return readData(
-    data,
-    (value) =>
-      Array.isArray(value.services) &&
-      value.services.every(
-        (service) =>
-          typeof service?.key === 'string' &&
-          !!service.key.trim() &&
-          (service.connectionId == null || typeof service.connectionId === 'string'),
-      ) &&
-      new Set(value.services.map((service) => service.key)).size === value.services.length,
-    '服务目录格式无效',
-  )
+export async function getWorkbenchServices(signal?: AbortSignal): Promise<WorkbenchDirectory> {
+  const { data } = await apiClient.get<
+    BusinessComponents['schemas']['ApiResultWorkbenchDirectory']
+  >('/api/v1/business/nari-logistics/workbench/services', readOptions(signal))
+  const directory = readData(data, (value) => Array.isArray(value.services), '服务目录格式无效')
+  const { services } = directory
+  if (
+    !services ||
+    !services.every(
+      (service): service is WorkbenchService =>
+        typeof service?.key === 'string' &&
+        !!service.key.trim() &&
+        (service.connectionId == null || typeof service.connectionId === 'string'),
+    ) ||
+    new Set(services.map((service) => service.key)).size !== services.length
+  ) {
+    throw new ApiError('服务目录格式无效', data.traceId ?? undefined)
+  }
+  return { ...directory, services }
 }
 
 function readOverview(result: ApiResult<DashboardOverview>) {

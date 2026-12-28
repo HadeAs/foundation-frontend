@@ -33,6 +33,7 @@ import {
   updateUser,
   type SysUser,
   type UserRequest,
+  type UserUpdateRequest,
 } from '@/api/user'
 import ResizableTable from '@/components/common/ResizableTable.vue'
 import { useTablePagination } from '@/composables/use-table-pagination'
@@ -80,7 +81,8 @@ function defaultForm(): UserForm {
   return {
     userId: undefined,
     username: '',
-    password: undefined,
+    password: '',
+    version: undefined,
     realName: '',
     email: undefined,
     phone: undefined,
@@ -126,7 +128,7 @@ const rules: FormProps['rules'] = {
     {
       validator: async (_rule, value?: string) => {
         if (editingId.value !== undefined && !value) return
-        if (!value) throw new Error('请输入初始密码')
+        if (!value?.trim()) throw new Error('请输入初始密码')
         if (value.length < 8 || value.length > 72) throw new Error('密码长度必须为 8 至 72 位')
       },
       trigger: 'blur',
@@ -209,29 +211,30 @@ function openEdit(record: SysUser) {
   editingId.value = record.userId
   Object.assign(form, defaultForm(), toRequest(record), {
     userId: record.userId,
-    password: undefined,
+    version: record.version,
   })
   modalOpen.value = true
   nextTick(() => formRef.value?.clearValidate())
   void refreshCandidates()
 }
 
-function clean(value?: string) {
+function clean(value?: string | null) {
   return value?.trim() || undefined
 }
 
-function toRequest(source: UserForm | SysUser, status = source.status): UserRequest {
+function toRequest(
+  source: UserForm | SysUser,
+  status = source.status,
+): Omit<UserUpdateRequest, 'version' | 'password'> {
   return {
     username: source.username?.trim() || '',
     realName: source.realName?.trim() || '',
-    password: 'password' in source ? clean(source.password) : undefined,
     email: clean(source.email),
     phone: clean(source.phone),
     status: status ?? 1,
     remark: clean(source.remark),
-    deptId: source.deptId,
+    deptId: source.deptId ?? undefined,
     roleIds: 'roles' in source ? getUserRoleIds(source) : source.roleIds,
-    version: source.version,
   }
 }
 
@@ -246,7 +249,7 @@ async function submit() {
   submitting.value = true
   try {
     if (editingId.value === undefined) {
-      await createUser(toRequest(form))
+      await createUser({ ...toRequest(form), password: form.password })
       message.success('用户已新增')
     } else {
       await updateUser(editingId.value, toRequest(form), form.version)
@@ -441,6 +444,7 @@ load()
             <a-form-item label="登录账号" name="username">
               <a-input
                 v-model:value="form.username"
+                :disabled="editingId !== undefined"
                 :maxlength="64"
                 autocomplete="username"
                 placeholder="请输入登录账号"

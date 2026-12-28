@@ -96,6 +96,7 @@ const columns: TableColumnsType = [
 
 function defaultForm(): ConfigForm {
   return {
+    version: undefined,
     configKey: '',
     configValue: '',
     configType: 'string',

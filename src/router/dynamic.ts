@@ -13,7 +13,7 @@ const viewModules = import.meta.glob('/src/views/**/*.vue')
 const installedNames = new Set<string>()
 let accessiblePaths: string[] = []
 
-export function normalizeRoutePath(path?: string) {
+export function normalizeRoutePath(path?: string | null) {
   if (!path) return null
   const value = path.trim()
   if (!value || value.startsWith('//') || /^https?:/i.test(value)) return null
@@ -21,7 +21,7 @@ export function normalizeRoutePath(path?: string) {
   return value.startsWith('/') ? value : `/${value}`
 }
 
-export function normalizeComponentPath(component?: string) {
+export function normalizeComponentPath(component?: string | null) {
   if (!component) return null
   const value = component.trim().replace(/\/$/, '')
   if (!value || value.includes('..') || /^https?:/i.test(value)) return null
@@ -36,16 +36,16 @@ export function normalizeComponentPath(component?: string) {
   return `${directory}/index.vue`
 }
 
-export function normalizeExternalUrl(externalUrl?: string) {
+export function normalizeExternalUrl(externalUrl?: string | null) {
   const value = externalUrl?.trim()
   return value && /^https?:\/\/\S+$/i.test(value) ? value : null
 }
 
-export function isMenuForCurrentTerminal(menu: SysMenu) {
+export function isMenuForCurrentTerminal(menu: { terminalType?: SysMenu['terminalType'] }) {
   return !menu.terminalType || menu.terminalType === CURRENT_TERMINAL_TYPE
 }
 
-export function joinRoutePath(parentPath: string | null, currentPath?: string) {
+export function joinRoutePath(parentPath: string | null, currentPath?: string | null) {
   const current = normalizeRoutePath(currentPath)
   if (!current) return parentPath
   if (!parentPath || current === '/dashboard') return current
@@ -110,7 +110,7 @@ export function createMenuRoutes(menus: SysMenu[]): RouteRecordRaw[] {
         component: externalUrl ? ExternalPage : loader || MissingPage,
         meta: {
           title: menu.menuName || '未命名页面',
-          icon: menu.icon,
+          icon: menu.icon ?? undefined,
           menuId: menu.menuId,
           externalUrl,
           fixedTab: path === '/dashboard',
