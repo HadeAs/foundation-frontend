@@ -9,14 +9,7 @@
 - 区分已确认业务、原型演示、正式实现和接口待确认项；不得编造接口契约或把模拟反馈当成真实功能。
 - 用户自行进行真实浏览器验证。未经用户重新明确要求，不运行 Playwright 或其他真实浏览器自动化；可做静态、单元及本地 DOM 检查，并准确说明验证范围。
 
-<!-- CODEGRAPH_START -->
+## 镜像压缩包
 
-## CodeGraph
-
-In repositories indexed by CodeGraph (a `.codegraph/` directory exists at the repo root), reach for it BEFORE grep/find or reading files when you need to understand or locate code:
-
-- **MCP tool** (when available): `codegraph_explore` answers most code questions in one call — the relevant symbols' verbatim source plus the call paths between them, including dynamic-dispatch hops grep can't follow. Name a file or symbol in the query to read its current line-numbered source. If it's listed but deferred, load it by name via tool search.
-- **Shell** (always works): `codegraph explore "<symbol names or question>"` prints the same output.
-
-If there is no `.codegraph/` directory, skip CodeGraph entirely — indexing is the user's decision.
-<!-- CODEGRAPH_END -->
+- 用户要求打包前端镜像压缩包时，在工程根目录执行 `npm run build:image -- <版本号> linux/amd64`。
+- 优先使用用户指定的版本号；未指定时按打包时的本地时间生成 `YYYY.MM.DD-HHmm`（示例：`2026.12.28-1120`）。完成后核对并告知生成的 `.tar.gz` 文件路径。
